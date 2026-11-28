@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script id="zego-sdk-script" src="https://unpkg.com/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js" onerror="cargarZegoRespaldo()"></script>
+  <script src="realtime.js"></script>
 </head>
 <body>
 
@@ -96,13 +97,20 @@
     </header>
 
     <div id="messages"></div>
+    <div id="typing-indicator"></div>
 
     <div class="chat-bar">
       <label class="photo-label" title="Enviar foto de vista única">
         🔥 Foto 1x
         <input type="file" id="foto-input" accept="image/*" class="hidden" onchange="enviarFotoUnica(event)" />
       </label>
-      <input type="text" id="msg-input" placeholder="Escribe un mensaje..." onkeydown="if(event.key==='Enter') enviarMensaje()" />
+      <input
+        type="text"
+        id="msg-input"
+        placeholder="Escribe un mensaje..."
+        oninput="notifyTyping()"
+        onkeydown="if(event.key==='Enter') enviarMensaje()"
+      />
       <button class="send-btn" onclick="enviarMensaje()">Enviar</button>
     </div>
   </div>
@@ -155,7 +163,6 @@
     let videoInterval = null;
     let videoStartTimeout = null;
     let zegoInstance = null;
-    let chatChannel = null;
     let isLoadingSession = false;
     let zegoRespaldoCargado = false;
 
@@ -258,10 +265,7 @@
         }
       } else {
         finalizarVideo();
-        if (chatChannel) {
-          await sb.removeChannel(chatChannel);
-          chatChannel = null;
-        }
+        await desconectarTiempoReal();
         currentUser = null;
         currentProfile = null;
         document.getElementById("auth-screen").classList.remove("hidden");
@@ -342,15 +346,15 @@
     }
 
     function renderMensaje(m) {
-      if (!currentUser || document.getElementById("msg-" + m.id)) return;
+      if (!currentUser || !m?.id || document.getElementById("msg-" + m.id)) return;
       const cont = document.getElementById("messages");
       const esMio = m.autor_id === currentUser.id;
       const div = document.createElement("div");
       div.id = "msg-" + m.id;
       div.className = "msg " + (esMio ? "out" : "in");
 
-      const autor = m.perfiles ? `${m.perfiles.nombre} ${m.perfiles.primer_apellido}` : "Miembro";
-      const hora = new Date(m.creado_en).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const autor = m.perfiles ? `${m.perfiles.nombre} ${m.perfiles.primer_apellido}` : (m.autor_nombre || "Miembro");
+      const hora = new Date(m.creado_en || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       const adminDel = currentProfile?.rol === "admin"
         ? `<button class="del-msg" onclick="borrarMensaje(${m.id})">🗑️</button>`
         : "";
@@ -381,7 +385,20 @@
       const texto = input.value.trim();
       if (!texto || !currentUser) return;
       input.value = "";
-      await sb.from("mensajes").insert({ autor_id: currentUser.id, contenido: texto, vista_unica: false });
+      notifyTyping();
+      if (typingStopTimeout) clearTimeout(typingStopTimeout);
+      emitActivity(null);
+
+      const { data } = await sb
+        .from("mensajes")
+        .insert({ autor_id: currentUser.id, contenido: texto, vista_unica: false })
+        .select("*, perfiles(nombre, primer_apellido, pais, ciudad)")
+        .single();
+
+      if (data) {
+        renderMensaje(data);
+        await broadcastNewMessage(data);
+      }
     }
 
     async function enviarFotoUnica(event) {
@@ -389,20 +406,34 @@
       event.target.value = "";
       if (!file || !currentUser) return;
 
-      const ext = file.name.split(".").pop() || "jpg";
-      const filePath = `${currentUser.id}/${Date.now()}.${ext}`;
+      notifyPhotoUploading(true);
+      try {
+        const ext = file.name.split(".").pop() || "jpg";
+        const filePath = `${currentUser.id}/${Date.now()}.${ext}`;
 
-      const { error: upErr } = await sb.storage.from("vista-unica").upload(filePath, file);
-      if (upErr) {
-        alert("Error subiendo foto: " + upErr.message);
-        return;
+        const { error: upErr } = await sb.storage.from("vista-unica").upload(filePath, file);
+        if (upErr) {
+          alert("Error subiendo foto: " + upErr.message);
+          return;
+        }
+
+        const { data } = await sb
+          .from("mensajes")
+          .insert({
+            autor_id: currentUser.id,
+            foto_path: filePath,
+            vista_unica: true
+          })
+          .select("*, perfiles(nombre, primer_apellido, pais, ciudad)")
+          .single();
+
+        if (data) {
+          renderMensaje(data);
+          await broadcastNewMessage(data);
+        }
+      } finally {
+        notifyPhotoUploading(false);
       }
-
-      await sb.from("mensajes").insert({
-        autor_id: currentUser.id,
-        foto_path: filePath,
-        vista_unica: true
-      });
     }
 
     async function abrirFotoUnica(msgId, fotoPath) {
@@ -438,39 +469,6 @@
 
     async function borrarMensaje(id) {
       await sb.from("mensajes").delete().eq("id", id);
-    }
-
-    async function suscribirTiempoReal() {
-      if (chatChannel) {
-        await sb.removeChannel(chatChannel);
-        chatChannel = null;
-      }
-
-      chatChannel = sb.channel("sala-chat-" + (currentUser?.id || "anon"))
-        .on("postgres_changes", { event: "INSERT", schema: "public", table: "mensajes" }, async (payload) => {
-          const { data } = await sb
-            .from("mensajes")
-            .select("*, perfiles(nombre, primer_apellido, pais, ciudad)")
-            .eq("id", payload.new.id)
-            .single();
-          if (data) renderMensaje(data);
-        })
-        .on("postgres_changes", { event: "DELETE", schema: "public", table: "mensajes" }, (payload) => {
-          const el = document.getElementById("msg-" + payload.old.id);
-          if (el) el.remove();
-        })
-        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "app_config" }, (payload) => {
-          appConfig = payload.new;
-          actualizarUIEmision();
-          if (!appConfig.video_activa) finalizarVideo();
-        })
-        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "perfiles" }, async (payload) => {
-          if (currentUser && payload.new.id === currentUser.id && payload.new.bloqueado) {
-            alert("Has sido bloqueado por el administrador.");
-            await sb.auth.signOut();
-          }
-        })
-        .subscribe();
     }
 
     async function abrirAdmin() {
@@ -600,6 +598,7 @@
 
     async function cerrarSesion() {
       finalizarVideo();
+      await desconectarTiempoReal();
       await sb.auth.signOut();
     }
 
