@@ -475,3 +475,13 @@ header {
     height: 270px;
   }
 }
+
+/* Indicador de actividad en tiempo real */
+#typing-indicator {
+  min-height: 20px;
+  padding: 2px 14px 6px;
+  font-size: 0.78rem;
+  font-style: italic;
+  color: #34d399;
+  background: var(--bg);
+}
