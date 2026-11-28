@@ -1,1 +1,586 @@
-<h1>Chat en construccion</h1>
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Chat Privado</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://unpkg.com/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js"></script>
+  <style>
+    :root {
+      --bg: #0b141a;
+      --panel: #111b21;
+      --panel-light: #202c33;
+      --accent: #00a884;
+      --accent-hover: #029070;
+      --text: #e9edef;
+      --muted: #8696a0;
+      --msg-out: #005c4b;
+      --msg-in: #202c33;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+    .hidden { display: none !important; }
+
+    /* Auth */
+    #auth-screen { max-width: 420px; width: 100%; margin: auto; padding: 24px; background: var(--panel); border-radius: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.4); overflow-y: auto; max-height: 95dvh; }
+    #auth-screen h1 { font-size: 1.5rem; margin-bottom: 6px; color: var(--accent); text-align: center; }
+    #auth-screen p.sub { font-size: 0.88rem; color: var(--muted); text-align: center; margin-bottom: 18px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .tab-btn { flex: 1; padding: 10px; border: none; border-radius: 8px; background: var(--panel-light); color: var(--muted); font-weight: 600; cursor: pointer; }
+    .tab-btn.active { background: var(--accent); color: #fff; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+    .field input, .field select { width: 100%; padding: 11px; border-radius: 8px; border: 1px solid #2a3942; background: var(--panel-light); color: var(--text); font-size: 0.95rem; outline: none; }
+    .btn { width: 100%; padding: 12px; border: none; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 700; font-size: 1rem; cursor: pointer; margin-top: 6px; }
+    .btn:hover { background: var(--accent-hover); }
+    .btn-danger { background: var(--danger); }
+    .error-msg { color: #f87171; font-size: 0.85rem; margin-top: 10px; text-align: center; }
+
+    /* App Layout */
+    #app-screen { display: flex; flex-direction: column; height: 100dvh; max-width: 900px; width: 100%; margin: 0 auto; background: var(--panel); }
+    header { background: var(--panel-light); padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #2a3942; gap: 8px; }
+    .header-info h2 { font-size: 1.05rem; }
+    .header-info span { font-size: 0.78rem; color: var(--muted); }
+    .header-actions { display: flex; gap: 8px; align-items: center; }
+    .icon-btn { background: #2a3942; color: var(--text); border: none; padding: 8px 12px; border-radius: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+    .icon-btn.video-on { background: var(--accent); color: #fff; animation: pulse 1.8s infinite; }
+    @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.75; } 100% { opacity: 1; } }
+
+    /* Chat Area */
+    #messages { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: var(--bg); }
+    .msg { max-width: 78%; padding: 9px 12px; border-radius: 12px; position: relative; word-wrap: break-word; }
+    .msg.in { align-self: flex-start; background: var(--msg-in); border-top-left-radius: 2px; }
+    .msg.out { align-self: flex-end; background: var(--msg-out); border-top-right-radius: 2px; }
+    .msg-meta { font-size: 0.75rem; color: #53bdeb; font-weight: 600; margin-bottom: 4px; display: flex; justify-content: space-between; gap: 10px; }
+    .msg.out .msg-meta { color: #a7f3d0; }
+    .msg-text { font-size: 0.95rem; line-height: 1.35; }
+    .msg-time { font-size: 0.68rem; color: rgba(255,255,255,0.6); text-align: right; margin-top: 4px; }
+    .del-msg { background: none; border: none; color: #fca5a5; cursor: pointer; font-size: 0.75rem; margin-left: 6px; }
+
+    /* Vista Unica */
+    .once-btn { display: inline-flex; align-items: center; gap: 8px; background: rgba(0,0,0,0.28); border: 1px dashed #34d399; color: #a7f3d0; padding: 10px 14px; border-radius: 10px; cursor: pointer; font-weight: 600; font-size: 0.88rem; user-select: none; -webkit-user-select: none; }
+    #viewer-overlay { position: fixed; inset: 0; background: #000; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; user-select: none; -webkit-user-select: none; }
+    #viewer-overlay img { max-width: 96vw; max-height: 82vh; border-radius: 8px; pointer-events: none; }
+    #viewer-overlay p { color: #fbbf24; margin-top: 12px; font-size: 0.9rem; font-weight: 600; }
+
+    /* Input Bar */
+    .chat-bar { background: var(--panel-light); padding: 10px 12px; display: flex; gap: 8px; align-items: center; }
+    .chat-bar input[type="text"] { flex: 1; padding: 11px 14px; border-radius: 20px; border: none; background: #2a3942; color: var(--text); font-size: 0.95rem; outline: none; }
+    .send-btn { background: var(--accent); color: #fff; border: none; padding: 10px 16px; border-radius: 20px; font-weight: 700; cursor: pointer; }
+    .photo-label { background: #2a3942; color: #34d399; padding: 10px 12px; border-radius: 20px; cursor: pointer; font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+
+    /* Admin Modal & Video Modal */
+    .modal { position: fixed; inset: 0; background: rgba(0,0,0,0.82); z-index: 5000; display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .modal-box { background: var(--panel); border-radius: 14px; padding: 20px; width: 100%; max-width: 480px; max-height: 85dvh; overflow-y: auto; }
+    .modal-box h3 { margin-bottom: 12px; color: var(--accent); }
+    .user-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #2a3942; gap: 8px; }
+    .user-row small { color: var(--muted); display: block; }
+    .badge-blocked { color: #f87171; font-weight: 700; font-size: 0.75rem; }
+    #video-box { width: 100%; max-width: 640px; background: #000; border-radius: 14px; padding: 14px; text-align: center; }
+    #zego-container { width: 100%; height: 380px; background: #111; border-radius: 10px; overflow: hidden; margin: 10px 0; }
+    #video-timer { font-size: 1.1rem; font-weight: 700; color: #fbbf24; }
+  </style>
+</head>
+<body>
+
+  <!-- PANTALLA DE ACCESO -->
+  <div id="auth-screen">
+    <h1>Chat Privado</h1>
+    <p class="sub">Comunidad exclusiva (máx. 100 miembros)</p>
+
+    <div class="tabs">
+      <button class="tab-btn active" id="tab-login" onclick="switchTab('login')">Iniciar sesión</button>
+      <button class="tab-btn" id="tab-reg" onclick="switchTab('reg')">Registrarse</button>
+    </div>
+
+    <div class="field">
+      <label>Correo electrónico</label>
+      <input type="email" id="auth-email" placeholder="tu@correo.com" />
+    </div>
+    <div class="field">
+      <label>Contraseña (mínimo 6 caracteres)</label>
+      <input type="password" id="auth-pass" placeholder="••••••••" />
+    </div>
+
+    <div id="reg-fields" class="hidden">
+      <div class="field">
+        <label>Nombre</label>
+        <input type="text" id="reg-nombre" placeholder="Ej: Carlos" />
+      </div>
+      <div class="field">
+        <label>Primer apellido</label>
+        <input type="text" id="reg-apellido" placeholder="Ej: Gómez" />
+      </div>
+      <div class="field">
+        <label>Edad</label>
+        <input type="number" id="reg-edad" min="13" max="120" placeholder="Ej: 28" />
+      </div>
+      <div class="field">
+        <label>País</label>
+        <select id="reg-pais" onchange="toggleCiudad()">
+          <option value="Colombia">Colombia</option>
+          <option value="México">México</option>
+          <option value="Argentina">Argentina</option>
+          <option value="España">España</option>
+          <option value="Estados Unidos">Estados Unidos</option>
+          <option value="Chile">Chile</option>
+          <option value="Perú">Perú</option>
+          <option value="Venezuela">Venezuela</option>
+          <option value="Ecuador">Ecuador</option>
+          <option value="Otro">Otro país</option>
+        </select>
+      </div>
+      <div class="field" id="ciudad-group">
+        <label>Ciudad (Colombia)</label>
+        <input type="text" id="reg-ciudad" placeholder="Ej: Barranquilla" />
+      </div>
+    </div>
+
+    <button class="btn" id="auth-submit" onclick="handleAuth()">Entrar</button>
+    <div class="error-msg" id="auth-error"></div>
+  </div>
+
+  <!-- PANTALLA PRINCIPAL DEL CHAT -->
+  <div id="app-screen" class="hidden">
+    <header>
+      <div class="header-info">
+        <h2>Sala Privada</h2>
+        <span id="user-badge">Cargando...</span>
+      </div>
+      <div class="header-actions">
+        <button id="btn-video" class="icon-btn hidden" onclick="iniciarVideo10s()">📹 Video 10s</button>
+        <button id="btn-admin" class="icon-btn hidden" onclick="abrirAdmin()">⚙️ Admin</button>
+        <button class="icon-btn" onclick="cerrarSesion()">Salir</button>
+      </div>
+    </header>
+
+    <div id="messages"></div>
+
+    <div class="chat-bar">
+      <label class="photo-label" title="Enviar foto de vista única">
+        🔥 Foto 1x
+        <input type="file" id="foto-input" accept="image/*" class="hidden" onchange="enviarFotoUnica(event)" />
+      </label>
+      <input type="text" id="msg-input" placeholder="Escribe un mensaje..." onkeydown="if(event.key==='Enter') enviarMensaje()" />
+      <button class="send-btn" onclick="enviarMensaje()">Enviar</button>
+    </div>
+  </div>
+
+  <!-- VISOR DE FOTO VISTA ÚNICA -->
+  <div id="viewer-overlay" class="hidden">
+    <img id="viewer-img" src="" alt="Vista única" />
+    <p>Mantén presionado para ver. Al soltar se autodestruye.</p>
+  </div>
+
+  <!-- PANEL ADMINISTRADOR -->
+  <div id="admin-modal" class="modal hidden">
+    <div class="modal-box">
+      <h3>Panel de Dueño / Admin</h3>
+      <div style="margin-bottom:16px; padding:12px; background:#202c33; border-radius:10px;">
+        <p style="font-size:0.9rem; margin-bottom:8px;">Videollamadas en vivo (máx. 10 segundos)</p>
+        <button id="toggle-video-btn" class="btn" onclick="toggleVideoGlobal()">Activar videollamadas</button>
+      </div>
+      <h4 style="margin-bottom:8px; font-size:0.95rem;">Usuarios registrados</h4>
+      <div id="admin-users-list">Cargando usuarios...</div>
+      <button class="btn" style="background:#374151; margin-top:14px;" onclick="cerrarAdmin()">Cerrar panel</button>
+    </div>
+  </div>
+
+  <!-- MODAL VIDEOLLAMADA 10 SEGUNDOS -->
+  <div id="video-modal" class="modal hidden">
+    <div id="video-box">
+      <div id="video-timer">Tiempo restante: 10s</div>
+      <div id="zego-container"></div>
+      <button class="btn btn-danger" onclick="finalizarVideo()">Colgar ahora</button>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================
+    // PEGA AQUÍ TU PROJECT URL Y TU CLAVE PÚBLICA DE SUPABASE
+    // =========================================================
+    const SUPABASE_URL = "https://bnsfzzieijksyhykirbj.supabase.co/rest/v1/";
+    const SUPABASE_ANON_KEY = "sb_publishable_wMostaAoSNRMqydKsUTNFg_mpjhh_cV";
+
+    // OPCIONAL (para videollamadas en vivo de 10s con ZegoCloud gratis):
+    const ZEGO_APP_ID = 0; // Cambia 0 por tu AppID numérico de ZegoCloud cuando lo crees
+    const ZEGO_SERVER_SECRET = ""; // Pega aquí tu ServerSecret de ZegoCloud
+    // =========================================================
+
+    const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    let mode = "login";
+    let currentUser = null;
+    let currentProfile = null;
+    let appConfig = { video_activa: false, video_duracion_seg: 10, max_usuarios: 100 };
+    let activePhotoDestroy = null;
+    let videoInterval = null;
+    let zegoInstance = null;
+
+    function switchTab(newMode) {
+      mode = newMode;
+      document.getElementById("tab-login").classList.toggle("active", mode === "login");
+      document.getElementById("tab-reg").classList.toggle("active", mode === "reg");
+      document.getElementById("reg-fields").classList.toggle("hidden", mode === "login");
+      document.getElementById("auth-submit").textContent = mode === "login" ? "Entrar" : "Crear cuenta";
+      document.getElementById("auth-error").textContent = "";
+    }
+
+    function toggleCiudad() {
+      const pais = document.getElementById("reg-pais").value;
+      document.getElementById("ciudad-group").classList.toggle("hidden", pais !== "Colombia");
+    }
+
+    async function handleAuth() {
+      const errEl = document.getElementById("auth-error");
+      errEl.textContent = "";
+      const email = document.getElementById("auth-email").value.trim();
+      const password = document.getElementById("auth-pass").value;
+
+      if (!email || password.length < 6) {
+        errEl.textContent = "Ingresa un correo válido y contraseña de al menos 6 caracteres.";
+        return;
+      }
+
+      if (mode === "login") {
+        const { error } = await sb.auth.signInWithPassword({ email, password });
+        if (error) errEl.textContent = "Error al entrar: " + error.message;
+      } else {
+        const nombre = document.getElementById("reg-nombre").value.trim();
+        const primer_apellido = document.getElementById("reg-apellido").value.trim();
+        const edad = parseInt(document.getElementById("reg-edad").value, 10);
+        const pais = document.getElementById("reg-pais").value;
+        const ciudad = pais === "Colombia" ? document.getElementById("reg-ciudad").value.trim() : null;
+
+        if (!nombre || !primer_apellido || !edad || edad < 13 || (pais === "Colombia" && !ciudad)) {
+          errEl.textContent = "Completa todos los campos obligatorios correctamente.";
+          return;
+        }
+
+        const { data, error } = await sb.auth.signUp({ email, password });
+        if (error) {
+          errEl.textContent = "No se pudo registrar: " + error.message;
+          return;
+        }
+        if (data.user) {
+          const { error: profErr } = await sb.from("perfiles").insert({
+            id: data.user.id,
+            correo: email,
+            nombre,
+            primer_apellido,
+            edad,
+            pais,
+            ciudad
+          });
+          if (profErr) {
+            errEl.textContent = profErr.message.includes("maximo")
+              ? "Lo sentimos, ya se alcanzó el límite de 100 usuarios."
+              : "Error guardando perfil: " + profErr.message;
+            await sb.auth.signOut();
+            return;
+          }
+          await cargarSesion(data.user);
+        }
+      }
+    }
+
+    sb.auth.onAuthStateChange(async (_event, session) => {
+      if (session?.user) {
+        await cargarSesion(session.user);
+      } else {
+        currentUser = null;
+        currentProfile = null;
+        document.getElementById("auth-screen").classList.remove("hidden");
+        document.getElementById("app-screen").classList.add("hidden");
+      }
+    });
+
+    async function cargarSesion(user) {
+      currentUser = user;
+      const { data: perfil, error } = await sb.from("perfiles").select("*").eq("id", user.id).single();
+      if (error || !perfil) return;
+
+      if (perfil.bloqueado) {
+        alert("Tu cuenta ha sido suspendida por el administrador.");
+        await sb.auth.signOut();
+        return;
+      }
+
+      currentProfile = perfil;
+      document.getElementById("auth-screen").classList.add("hidden");
+      document.getElementById("app-screen").classList.remove("hidden");
+
+      const loc = perfil.ciudad ? `${perfil.ciudad}, ${perfil.pais}` : perfil.pais;
+      document.getElementById("user-badge").textContent = `${perfil.nombre} ${perfil.primer_apellido} (${perfil.edad}) • ${loc}`;
+
+      if (perfil.rol === "admin") {
+        document.getElementById("btn-admin").classList.remove("hidden");
+      } else {
+        document.getElementById("btn-admin").classList.add("hidden");
+      }
+
+      await cargarConfig();
+      await cargarMensajes();
+      suscribirTiempoReal();
+    }
+
+    async function cargarConfig() {
+      const { data } = await sb.from("app_config").select("*").eq("id", 1).single();
+      if (data) {
+        appConfig = data;
+        actualizarUIEmision();
+      }
+    }
+
+    function actualizarUIEmision() {
+      const btnVid = document.getElementById("btn-video");
+      if (appConfig.video_activa) {
+        btnVid.classList.remove("hidden");
+        btnVid.classList.add("video-on");
+      } else {
+        btnVid.classList.add("hidden");
+        btnVid.classList.remove("video-on");
+      }
+      const toggleBtn = document.getElementById("toggle-video-btn");
+      if (toggleBtn) {
+        toggleBtn.textContent = appConfig.video_activa ? "Apagar videollamadas" : "Activar videollamadas";
+        toggleBtn.classList.toggle("btn-danger", appConfig.video_activa);
+      }
+    }
+
+    async function cargarMensajes() {
+      const { data } = await sb
+        .from("mensajes")
+        .select("*, perfiles(nombre, primer_apellido, pais, ciudad)")
+        .order("creado_en", { ascending: true })
+        .limit(100);
+
+      const cont = document.getElementById("messages");
+      cont.innerHTML = "";
+      (data || []).forEach(renderMensaje);
+      cont.scrollTop = cont.scrollHeight;
+    }
+
+    function renderMensaje(m) {
+      if (document.getElementById("msg-" + m.id)) return;
+      const cont = document.getElementById("messages");
+      const esMio = m.autor_id === currentUser.id;
+      const div = document.createElement("div");
+      div.id = "msg-" + m.id;
+      div.className = "msg " + (esMio ? "out" : "in");
+
+      const autor = m.perfiles ? `${m.perfiles.nombre} ${m.perfiles.primer_apellido}` : "Miembro";
+      const hora = new Date(m.creado_en).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const adminDel = currentProfile?.rol === "admin"
+        ? `<button class="del-msg" onclick="borrarMensaje(${m.id})">🗑️</button>`
+        : "";
+
+      let cuerpo = "";
+      if (m.vista_unica && m.foto_path) {
+        cuerpo = `
+          <div class="once-btn"
+            onmousedown="abrirFotoUnica(${m.id}, '${m.foto_path}')"
+            ontouchstart="abrirFotoUnica(${m.id}, '${m.foto_path}')">
+            🔥 Mantén presionado para ver foto (1x)
+          </div>`;
+      } else {
+        cuerpo = `<div class="msg-text">${escapeHtml(m.contenido || "")}</div>`;
+      }
+
+      div.innerHTML = `
+        <div class="msg-meta"><span>${escapeHtml(autor)}</span>${adminDel}</div>
+        ${cuerpo}
+        <div class="msg-time">${hora}</div>
+      `;
+      cont.appendChild(div);
+      cont.scrollTop = cont.scrollHeight;
+    }
+
+    async function enviarMensaje() {
+      const input = document.getElementById("msg-input");
+      const texto = input.value.trim();
+      if (!texto) return;
+      input.value = "";
+      await sb.from("mensajes").insert({ autor_id: currentUser.id, contenido: texto, vista_unica: false });
+    }
+
+    async function enviarFotoUnica(event) {
+      const file = event.target.files[0];
+      event.target.value = "";
+      if (!file) return;
+
+      const ext = file.name.split(".").pop() || "jpg";
+      const filePath = `${currentUser.id}/${Date.now()}.${ext}`;
+
+      const { error: upErr } = await sb.storage.from("vista-unica").upload(filePath, file);
+      if (upErr) {
+        alert("Error subiendo foto: " + upErr.message);
+        return;
+      }
+
+      await sb.from("mensajes").insert({
+        autor_id: currentUser.id,
+        foto_path: filePath,
+        vista_unica: true
+      });
+    }
+
+    async function abrirFotoUnica(msgId, fotoPath) {
+      if (activePhotoDestroy) return;
+      const { data, error } = await sb.storage.from("vista-unica").createSignedUrl(fotoPath, 30);
+      if (error || !data?.signedUrl) {
+        alert("Esta foto ya fue vista o expiró.");
+        return;
+      }
+
+      const overlay = document.getElementById("viewer-overlay");
+      const img = document.getElementById("viewer-img");
+      img.src = data.signedUrl;
+      overlay.classList.remove("hidden");
+
+      const destruir = async () => {
+        if (!activePhotoDestroy) return;
+        activePhotoDestroy = null;
+        overlay.classList.add("hidden");
+        img.src = "";
+        const el = document.getElementById("msg-" + msgId);
+        if (el) el.remove();
+        await sb.storage.from("vista-unica").remove([fotoPath]);
+        await sb.from("mensajes").delete().eq("id", msgId);
+      };
+
+      activePhotoDestroy = destruir;
+      window.addEventListener("mouseup", destruir, { once: true });
+      window.addEventListener("touchend", destruir, { once: true });
+      window.addEventListener("touchcancel", destruir, { once: true });
+      window.addEventListener("blur", destruir, { once: true });
+    }
+
+    async function borrarMensaje(id) {
+      await sb.from("mensajes").delete().eq("id", id);
+    }
+
+    function suscribirTiempoReal() {
+      sb.channel("sala-chat")
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "mensajes" }, async (payload) => {
+          const { data } = await sb
+            .from("mensajes")
+            .select("*, perfiles(nombre, primer_apellido, pais, ciudad)")
+            .eq("id", payload.new.id)
+            .single();
+          if (data) renderMensaje(data);
+        })
+        .on("postgres_changes", { event: "DELETE", schema: "public", table: "mensajes" }, (payload) => {
+          const el = document.getElementById("msg-" + payload.old.id);
+          if (el) el.remove();
+        })
+        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "app_config" }, (payload) => {
+          appConfig = payload.new;
+          actualizarUIEmision();
+          if (!appConfig.video_activa) finalizarVideo();
+        })
+        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "perfiles" }, async (payload) => {
+          if (payload.new.id === currentUser.id && payload.new.bloqueado) {
+            alert("Has sido bloqueado por el administrador.");
+            await sb.auth.signOut();
+          }
+        })
+        .subscribe();
+    }
+
+    // Panel Admin
+    async function abrirAdmin() {
+      document.getElementById("admin-modal").classList.remove("hidden");
+      const { data: usuarios } = await sb.from("perfiles").select("*").order("creado_en", { ascending: false });
+      const list = document.getElementById("admin-users-list");
+      list.innerHTML = "";
+      (usuarios || []).forEach(u => {
+        const row = document.createElement("div");
+        row.className = "user-row";
+        const esAdmin = u.rol === "admin";
+        row.innerHTML = `
+          <div>
+            <strong>${escapeHtml(u.nombre)} ${escapeHtml(u.primer_apellido)}</strong> (${u.edad})
+            <small>${escapeHtml(u.pais)} ${u.ciudad ? "• " + escapeHtml(u.ciudad) : ""} • ${escapeHtml(u.correo)}</small>
+            ${u.bloqueado ? '<span class="badge-blocked">BLOQUEADO</span>' : ""}
+          </div>
+          ${esAdmin ? "<span>Dueño</span>" : `
+            <button class="icon-btn" style="background:${u.bloqueado ? '#00a884' : '#ef4444'}"
+              onclick="toggleBloqueo('${u.id}', ${!u.bloqueado})">
+              ${u.bloqueado ? "Desbloquear" : "Bloquear"}
+            </button>
+          `}
+        `;
+        list.appendChild(row);
+      });
+    }
+
+    function cerrarAdmin() {
+      document.getElementById("admin-modal").classList.add("hidden");
+    }
+
+    async function toggleBloqueo(uid, bloquear) {
+      await sb.from("perfiles").update({ bloqueado: bloquear }).eq("id", uid);
+      abrirAdmin();
+    }
+
+    async function toggleVideoGlobal() {
+      await sb.from("app_config").update({ video_activa: !appConfig.video_activa }).eq("id", 1);
+    }
+
+    // Videollamada de máximo 10 segundos
+    function iniciarVideo10s() {
+      if (!ZEGO_APP_ID || !ZEGO_SERVER_SECRET) {
+        alert("Falta configurar ZEGO_APP_ID y ZEGO_SERVER_SECRET en el código para abrir la cámara en vivo.");
+        return;
+      }
+      document.getElementById("video-modal").classList.remove("hidden");
+      let restantes = appConfig.video_duracion_seg || 10;
+      document.getElementById("video-timer").textContent = `Tiempo restante: ${restantes}s`;
+
+      const kitToken = ZegoUIKitPrebuilt.generateKitTokenForTest(
+        ZEGO_APP_ID,
+        ZEGO_SERVER_SECRET,
+        "sala-privada-10s",
+        currentUser.id,
+        `${currentProfile.nombre} ${currentProfile.primer_apellido}`
+      );
+      zegoInstance = ZegoUIKitPrebuilt.create(kitToken);
+      zegoInstance.joinRoom({
+        container: document.getElementById("zego-container"),
+        scenario: { mode: ZegoUIKitPrebuilt.GroupCall },
+        showPreJoinView: false,
+        turnOnCameraWhenJoining: true,
+        turnOnMicrophoneWhenJoining: true
+      });
+
+      videoInterval = setInterval(() => {
+        restantes--;
+        document.getElementById("video-timer").textContent = `Tiempo restante: ${restantes}s`;
+        if (restantes <= 0) finalizarVideo();
+      }, 1000);
+    }
+
+    function finalizarVideo() {
+      if (videoInterval) clearInterval(videoInterval);
+      videoInterval = null;
+      if (zegoInstance) {
+        try { zegoInstance.destroy(); } catch (e) {}
+        zegoInstance = null;
+      }
+      document.getElementById("zego-container").innerHTML = "";
+      document.getElementById("video-modal").classList.add("hidden");
+    }
+
+    async function cerrarSesion() {
+      await sb.auth.signOut();
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+  </script>
+</body>
+</html>
