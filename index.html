@@ -69,6 +69,14 @@
         <label>Ciudad (Colombia)</label>
         <input type="text" id="reg-ciudad" placeholder="Ej: Barranquilla" />
       </div>
+      <div class="field">
+        <label>Foto selfie de rostro (obligatoria)</label>
+        <input type="file" id="reg-selfie" accept="image/*" capture="user" onchange="previewSelfie(event)" />
+        <div id="selfie-preview" class="selfie-preview-box hidden">
+          <img id="selfie-preview-img" class="selfie-preview-img" src="" alt="Vista previa selfie" />
+          <span style="font-size:0.8rem; color:#34d399;">Selfie lista</span>
+        </div>
+      </div>
     </div>
 
     <button class="btn" id="auth-submit" onclick="handleAuth()">Entrar</button>
@@ -165,6 +173,25 @@
     let zegoInstance = null;
     let isLoadingSession = false;
     let zegoRespaldoCargado = false;
+    let selfiePreviewUrl = null;
+
+    function previewSelfie(event) {
+      const file = event.target.files[0];
+      const box = document.getElementById("selfie-preview");
+      const img = document.getElementById("selfie-preview-img");
+      if (selfiePreviewUrl) {
+        URL.revokeObjectURL(selfiePreviewUrl);
+        selfiePreviewUrl = null;
+      }
+      if (!file) {
+        box.classList.add("hidden");
+        img.src = "";
+        return;
+      }
+      selfiePreviewUrl = URL.createObjectURL(file);
+      img.src = selfiePreviewUrl;
+      box.classList.remove("hidden");
+    }
 
     function getViewedPhotosKey() {
       return `sofi_viewed_1x_${currentUser?.id || "anon"}`;
@@ -248,9 +275,18 @@
         const edad = parseInt(document.getElementById("reg-edad").value, 10);
         const pais = document.getElementById("reg-pais").value;
         const ciudad = pais === "Colombia" ? document.getElementById("reg-ciudad").value.trim() : null;
+        const selfieFile = document.getElementById("reg-selfie").files[0];
 
         if (!nombre || !primer_apellido || !edad || edad < 13 || (pais === "Colombia" && !ciudad)) {
           errEl.textContent = "Completa todos los campos obligatorios correctamente.";
+          return;
+        }
+        if (!selfieFile) {
+          errEl.textContent = "Debes tomar o subir tu foto selfie para registrarte.";
+          return;
+        }
+        if (selfieFile.size > 4 * 1024 * 1024) {
+          errEl.textContent = "La foto selfie no debe superar los 4 MB.";
           return;
         }
 
@@ -260,6 +296,16 @@
           return;
         }
         if (data.user) {
+          const ext = selfieFile.name.split(".").pop()?.toLowerCase() || "jpg";
+          const selfiePath = `${data.user.id}/selfie_${Date.now()}.${ext}`;
+
+          const { error: upErr } = await sb.storage.from("selfies-registro").upload(selfiePath, selfieFile);
+          if (upErr) {
+            errEl.textContent = "No se pudo subir la selfie: " + upErr.message;
+            await sb.auth.signOut();
+            return;
+          }
+
           const { error: profErr } = await sb.from("perfiles").insert({
             id: data.user.id,
             correo: email,
@@ -267,9 +313,11 @@
             primer_apellido,
             edad,
             pais,
-            ciudad
+            ciudad,
+            selfie_path: selfiePath
           });
           if (profErr) {
+            await sb.storage.from("selfies-registro").remove([selfiePath]);
             errEl.textContent = profErr.message.includes("maximo")
               ? "Lo sentimos, ya se alcanzó el límite de 100 usuarios."
               : "Error guardando perfil: " + profErr.message;
@@ -533,15 +581,27 @@
       const { data: usuarios } = await sb.from("perfiles").select("*").order("creado_en", { ascending: false });
       const list = document.getElementById("admin-users-list");
       list.innerHTML = "";
-      (usuarios || []).forEach(u => {
+
+      for (const u of (usuarios || [])) {
+        let selfieHtml = `<div class="admin-selfie-thumb" style="display:flex;align-items:center;justify-content:center;background:#202c33;font-size:0.7rem;">Sin foto</div>`;
+        if (u.selfie_path) {
+          const { data: signed } = await sb.storage.from("selfies-registro").createSignedUrl(u.selfie_path, 120);
+          if (signed?.signedUrl) {
+            selfieHtml = `<img class="admin-selfie-thumb" src="${signed.signedUrl}" alt="Selfie de ${escapeHtml(u.nombre)}" />`;
+          }
+        }
+
         const row = document.createElement("div");
         row.className = "user-row";
         const esAdmin = u.rol === "admin";
         row.innerHTML = `
-          <div>
-            <strong>${escapeHtml(u.nombre)} ${escapeHtml(u.primer_apellido)}</strong> (${u.edad})
-            <small>${escapeHtml(u.pais)} ${u.ciudad ? "• " + escapeHtml(u.ciudad) : ""} • ${escapeHtml(u.correo)}</small>
-            ${u.bloqueado ? '<span class="badge-blocked">BLOQUEADO</span>' : ""}
+          <div class="admin-user-left">
+            ${selfieHtml}
+            <div>
+              <strong>${escapeHtml(u.nombre)} ${escapeHtml(u.primer_apellido)}</strong> (${u.edad})
+              <small>${escapeHtml(u.pais)} ${u.ciudad ? "• " + escapeHtml(u.ciudad) : ""} • ${escapeHtml(u.correo)}</small>
+              ${u.bloqueado ? '<span class="badge-blocked">BLOQUEADO</span>' : ""}
+            </div>
           </div>
           ${esAdmin ? "<span>Dueño</span>" : `
             <button class="icon-btn" style="background:${u.bloqueado ? '#00a884' : '#ef4444'}"
@@ -551,7 +611,7 @@
           `}
         `;
         list.appendChild(row);
-      });
+      }
     }
 
     function cerrarAdmin() {
