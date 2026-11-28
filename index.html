@@ -79,7 +79,8 @@
     .user-row small { color: var(--muted); display: block; }
     .badge-blocked { color: #f87171; font-weight: 700; font-size: 0.75rem; }
     #video-box { width: 100%; max-width: 640px; background: #000; border-radius: 14px; padding: 14px; text-align: center; }
-    #zego-container { width: 100%; height: 380px; background: #111; border-radius: 10px; overflow: hidden; margin: 10px 0; }
+    #zego-container { width: 100%; height: 380px; background: #111; border-radius: 10px; overflow: hidden; margin: 10px 0; position: relative; }
+    #zego-player { width: 100%; height: 100%; }
     #video-timer { font-size: 1.1rem; font-weight: 700; color: #fbbf24; }
   </style>
 </head>
@@ -192,7 +193,9 @@
   <div id="video-modal" class="modal hidden">
     <div id="video-box">
       <div id="video-timer">Tiempo restante: 10s</div>
-      <div id="zego-container"></div>
+      <div id="zego-container">
+        <div id="zego-player"></div>
+      </div>
       <button class="btn btn-danger" onclick="finalizarVideo()">Colgar ahora</button>
     </div>
   </div>
@@ -216,6 +219,7 @@
     let appConfig = { video_activa: false, video_duracion_seg: 10, max_usuarios: 100 };
     let activePhotoDestroy = null;
     let videoInterval = null;
+    let videoStartTimeout = null;
     let zegoInstance = null;
     let chatChannel = null;
     let isLoadingSession = false;
@@ -565,7 +569,7 @@
       const modal = document.getElementById("video-modal");
       const container = document.getElementById("zego-container");
       modal.classList.remove("hidden");
-      container.innerHTML = "";
+      container.innerHTML = '<div id="zego-player" style="width:100%;height:100%;"></div>';
 
       let restantes = appConfig.video_duracion_seg || 10;
       document.getElementById("video-timer").textContent = `Tiempo restante: ${restantes}s`;
@@ -573,7 +577,10 @@
       const safeUserId = String(currentUser.id).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24) || "user_1";
       const safeUserName = `${currentProfile.nombre} ${currentProfile.primer_apellido}`.trim() || "Miembro";
 
-      requestAnimationFrame(() => {
+      videoStartTimeout = setTimeout(() => {
+        const playerEl = document.getElementById("zego-player");
+        if (!playerEl || modal.classList.contains("hidden")) return;
+
         try {
           const kitToken = ZegoUIKitPrebuilt.generateKitTokenForTest(
             Number(ZEGO_APP_ID),
@@ -584,7 +591,7 @@
           );
           zegoInstance = ZegoUIKitPrebuilt.create(kitToken);
           zegoInstance.joinRoom({
-            container,
+            container: playerEl,
             scenario: { mode: ZegoUIKitPrebuilt.GroupCall },
             showPreJoinView: false,
             turnOnCameraWhenJoining: true,
@@ -601,20 +608,28 @@
           alert("No se pudo iniciar la videollamada: " + (err?.message || err));
           finalizarVideo();
         }
-      });
+      }, 120);
     }
 
     function finalizarVideo() {
+      if (videoStartTimeout) {
+        clearTimeout(videoStartTimeout);
+        videoStartTimeout = null;
+      }
       if (videoInterval) {
         clearInterval(videoInterval);
         videoInterval = null;
       }
       if (zegoInstance) {
-        try { zegoInstance.destroy(); } catch (e) {}
+        try {
+          if (typeof zegoInstance.leaveRoom === "function") {
+            zegoInstance.leaveRoom();
+          }
+        } catch (e) {}
         zegoInstance = null;
       }
       const container = document.getElementById("zego-container");
-      if (container) container.innerHTML = "";
+      if (container) container.innerHTML = '<div id="zego-player" style="width:100%;height:100%;"></div>';
       const modal = document.getElementById("video-modal");
       if (modal) modal.classList.add("hidden");
     }
