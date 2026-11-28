@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Chat Privado</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="https://unpkg.com/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js"></script>
+  <script id="zego-sdk-script" src="https://unpkg.com/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js" onerror="cargarZegoRespaldo()"></script>
   <style>
     :root {
       --bg: #0b141a;
@@ -223,6 +223,32 @@
     let zegoInstance = null;
     let chatChannel = null;
     let isLoadingSession = false;
+    let zegoRespaldoCargado = false;
+
+    function cargarZegoRespaldo() {
+      if (zegoRespaldoCargado || window.ZegoUIKitPrebuilt) return;
+      zegoRespaldoCargado = true;
+      const s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js";
+      document.head.appendChild(s);
+    }
+
+    function esperarZegoSDK(maxMs = 4000) {
+      return new Promise((resolve) => {
+        if (window.ZegoUIKitPrebuilt) return resolve(true);
+        cargarZegoRespaldo();
+        const inicio = Date.now();
+        const timer = setInterval(() => {
+          if (window.ZegoUIKitPrebuilt) {
+            clearInterval(timer);
+            resolve(true);
+          } else if (Date.now() - inicio >= maxMs) {
+            clearInterval(timer);
+            resolve(false);
+          }
+        }, 150);
+      });
+    }
 
     function switchTab(newMode) {
       mode = newMode;
@@ -554,13 +580,19 @@
     }
 
     // Videollamada de máximo 10 segundos
-    function iniciarVideo10s() {
+    async function iniciarVideo10s() {
       if (!ZEGO_APP_ID || !ZEGO_SERVER_SECRET) {
         alert("Falta configurar ZEGO_APP_ID y ZEGO_SERVER_SECRET en el código para abrir la cámara en vivo.");
         return;
       }
-      if (!window.ZegoUIKitPrebuilt || !currentUser || !currentProfile) {
-        alert("El kit de videollamada aún está cargando. Intenta de nuevo en un segundo.");
+      if (!currentUser || !currentProfile) {
+        alert("Espera a que cargue tu sesión antes de iniciar la videollamada.");
+        return;
+      }
+
+      const sdkListo = await esperarZegoSDK(4000);
+      if (!sdkListo || !window.ZegoUIKitPrebuilt) {
+        alert("No se pudo cargar el kit de videollamada desde la red. Revisa tu conexión o bloqueadores de anuncios.");
         return;
       }
 
@@ -608,7 +640,7 @@
           alert("No se pudo iniciar la videollamada: " + (err?.message || err));
           finalizarVideo();
         }
-      }, 120);
+      }, 150);
     }
 
     function finalizarVideo() {
