@@ -384,15 +384,16 @@
 
       let cuerpo = "";
       if (m.vista_unica && m.foto_path) {
-        const yaVista = !esMio && currentProfile?.rol !== "admin" && hasViewedPhoto(m.id);
-        if (yaVista) {
+        if (esMio) {
+          cuerpo = `<div id="once-${m.id}" class="once-btn viewed">🔥 Foto de vista única enviada (no visible para ti)</div>`;
+        } else if (hasViewedPhoto(m.id)) {
           cuerpo = `<div id="once-${m.id}" class="once-btn viewed">✓ Foto de vista única abierta</div>`;
         } else {
           cuerpo = `
             <div id="once-${m.id}" class="once-btn"
               oncontextmenu="return false"
-              onmousedown="abrirFotoUnica(event, ${m.id}, '${m.foto_path}')"
-              ontouchstart="abrirFotoUnica(event, ${m.id}, '${m.foto_path}')">
+              onmousedown="abrirFotoUnica(event, ${m.id}, '${m.autor_id}', '${m.foto_path}')"
+              ontouchstart="abrirFotoUnica(event, ${m.id}, '${m.autor_id}', '${m.foto_path}')">
               🔥 Mantén presionado para ver foto (1x)
             </div>`;
         }
@@ -464,12 +465,12 @@
       }
     }
 
-    async function abrirFotoUnica(ev, msgId, fotoPath) {
+    async function abrirFotoUnica(ev, msgId, autorId, fotoPath) {
       if (ev) ev.preventDefault();
       if (activePhotoDestroy) return;
+      if (!currentUser || autorId === currentUser.id) return;
 
-      const esAdmin = currentProfile?.rol === "admin";
-      if (!esAdmin && hasViewedPhoto(msgId)) {
+      if (hasViewedPhoto(msgId)) {
         alert("Ya viste esta foto de vista única.");
         return;
       }
@@ -503,15 +504,13 @@
         overlay.classList.add("hidden");
         img.src = "";
 
-        if (!esAdmin) {
-          markPhotoViewed(msgId);
-          const btn = document.getElementById("once-" + msgId);
-          if (btn) {
-            btn.classList.add("viewed");
-            btn.onmousedown = null;
-            btn.ontouchstart = null;
-            btn.textContent = "✓ Foto de vista única abierta";
-          }
+        markPhotoViewed(msgId);
+        const btn = document.getElementById("once-" + msgId);
+        if (btn) {
+          btn.classList.add("viewed");
+          btn.onmousedown = null;
+          btn.ontouchstart = null;
+          btn.textContent = "✓ Foto de vista única abierta";
         }
       };
 
