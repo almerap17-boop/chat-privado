@@ -199,14 +199,13 @@
 
   <script>
     // =========================================================
-    // PEGA AQUÍ TU PROJECT URL Y TU CLAVE PÚBLICA DE SUPABASE
+    // CONFIGURACIÓN DE SUPABASE Y ZEGOCLOUD
     // =========================================================
     const SUPABASE_URL = "https://bnsfzzieijksyhykirbj.supabase.co";
     const SUPABASE_ANON_KEY = "sb_publishable_wMostaAoSNRMqydKsUTNFg_mpjhh_cV";
 
-    // OPCIONAL (para videollamadas en vivo de 10s con ZegoCloud gratis):
-    const ZEGO_APP_ID = 786374037; // Cambia 0 por tu AppID numérico de ZegoCloud cuando lo crees
-    const ZEGO_SERVER_SECRET = "9866e034acd7602c3d823f658d8e44ad"; // Pega aquí tu ServerSecret de ZegoCloud
+    const ZEGO_APP_ID = 786374037;
+    const ZEGO_SERVER_SECRET = "9866e034acd7602c3d823f658d8e44ad";
     // =========================================================
 
     const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -218,6 +217,8 @@
     let activePhotoDestroy = null;
     let videoInterval = null;
     let zegoInstance = null;
+    let chatChannel = null;
+    let isLoadingSession = false;
 
     function switchTab(newMode) {
       mode = newMode;
@@ -286,10 +287,17 @@
       }
     }
 
-    sb.auth.onAuthStateChange(async (_event, session) => {
+    sb.auth.onAuthStateChange(async (event, session) => {
       if (session?.user) {
-        await cargarSesion(session.user);
+        if (event === "SIGNED_IN" || event === "INITIAL_SESSION") {
+          await cargarSesion(session.user);
+        }
       } else {
+        finalizarVideo();
+        if (chatChannel) {
+          await sb.removeChannel(chatChannel);
+          chatChannel = null;
+        }
         currentUser = null;
         currentProfile = null;
         document.getElementById("auth-screen").classList.remove("hidden");
@@ -298,32 +306,38 @@
     });
 
     async function cargarSesion(user) {
-      currentUser = user;
-      const { data: perfil, error } = await sb.from("perfiles").select("*").eq("id", user.id).single();
-      if (error || !perfil) return;
+      if (isLoadingSession) return;
+      isLoadingSession = true;
+      try {
+        currentUser = user;
+        const { data: perfil, error } = await sb.from("perfiles").select("*").eq("id", user.id).single();
+        if (error || !perfil) return;
 
-      if (perfil.bloqueado) {
-        alert("Tu cuenta ha sido suspendida por el administrador.");
-        await sb.auth.signOut();
-        return;
+        if (perfil.bloqueado) {
+          alert("Tu cuenta ha sido suspendida por el administrador.");
+          await sb.auth.signOut();
+          return;
+        }
+
+        currentProfile = perfil;
+        document.getElementById("auth-screen").classList.add("hidden");
+        document.getElementById("app-screen").classList.remove("hidden");
+
+        const loc = perfil.ciudad ? `${perfil.ciudad}, ${perfil.pais}` : perfil.pais;
+        document.getElementById("user-badge").textContent = `${perfil.nombre} ${perfil.primer_apellido} (${perfil.edad}) • ${loc}`;
+
+        if (perfil.rol === "admin") {
+          document.getElementById("btn-admin").classList.remove("hidden");
+        } else {
+          document.getElementById("btn-admin").classList.add("hidden");
+        }
+
+        await cargarConfig();
+        await cargarMensajes();
+        await suscribirTiempoReal();
+      } finally {
+        isLoadingSession = false;
       }
-
-      currentProfile = perfil;
-      document.getElementById("auth-screen").classList.add("hidden");
-      document.getElementById("app-screen").classList.remove("hidden");
-
-      const loc = perfil.ciudad ? `${perfil.ciudad}, ${perfil.pais}` : perfil.pais;
-      document.getElementById("user-badge").textContent = `${perfil.nombre} ${perfil.primer_apellido} (${perfil.edad}) • ${loc}`;
-
-      if (perfil.rol === "admin") {
-        document.getElementById("btn-admin").classList.remove("hidden");
-      } else {
-        document.getElementById("btn-admin").classList.add("hidden");
-      }
-
-      await cargarConfig();
-      await cargarMensajes();
-      suscribirTiempoReal();
     }
 
     async function cargarConfig() {
@@ -364,7 +378,7 @@
     }
 
     function renderMensaje(m) {
-      if (document.getElementById("msg-" + m.id)) return;
+      if (!currentUser || document.getElementById("msg-" + m.id)) return;
       const cont = document.getElementById("messages");
       const esMio = m.autor_id === currentUser.id;
       const div = document.createElement("div");
@@ -401,7 +415,7 @@
     async function enviarMensaje() {
       const input = document.getElementById("msg-input");
       const texto = input.value.trim();
-      if (!texto) return;
+      if (!texto || !currentUser) return;
       input.value = "";
       await sb.from("mensajes").insert({ autor_id: currentUser.id, contenido: texto, vista_unica: false });
     }
@@ -409,7 +423,7 @@
     async function enviarFotoUnica(event) {
       const file = event.target.files[0];
       event.target.value = "";
-      if (!file) return;
+      if (!file || !currentUser) return;
 
       const ext = file.name.split(".").pop() || "jpg";
       const filePath = `${currentUser.id}/${Date.now()}.${ext}`;
@@ -462,8 +476,13 @@
       await sb.from("mensajes").delete().eq("id", id);
     }
 
-    function suscribirTiempoReal() {
-      sb.channel("sala-chat")
+    async function suscribirTiempoReal() {
+      if (chatChannel) {
+        await sb.removeChannel(chatChannel);
+        chatChannel = null;
+      }
+
+      chatChannel = sb.channel("sala-chat-" + (currentUser?.id || "anon"))
         .on("postgres_changes", { event: "INSERT", schema: "public", table: "mensajes" }, async (payload) => {
           const { data } = await sb
             .from("mensajes")
@@ -482,7 +501,7 @@
           if (!appConfig.video_activa) finalizarVideo();
         })
         .on("postgres_changes", { event: "UPDATE", schema: "public", table: "perfiles" }, async (payload) => {
-          if (payload.new.id === currentUser.id && payload.new.bloqueado) {
+          if (currentUser && payload.new.id === currentUser.id && payload.new.bloqueado) {
             alert("Has sido bloqueado por el administrador.");
             await sb.auth.signOut();
           }
@@ -536,50 +555,77 @@
         alert("Falta configurar ZEGO_APP_ID y ZEGO_SERVER_SECRET en el código para abrir la cámara en vivo.");
         return;
       }
-      document.getElementById("video-modal").classList.remove("hidden");
+      if (!window.ZegoUIKitPrebuilt || !currentUser || !currentProfile) {
+        alert("El kit de videollamada aún está cargando. Intenta de nuevo en un segundo.");
+        return;
+      }
+
+      finalizarVideo();
+
+      const modal = document.getElementById("video-modal");
+      const container = document.getElementById("zego-container");
+      modal.classList.remove("hidden");
+      container.innerHTML = "";
+
       let restantes = appConfig.video_duracion_seg || 10;
       document.getElementById("video-timer").textContent = `Tiempo restante: ${restantes}s`;
 
-      const kitToken = ZegoUIKitPrebuilt.generateKitTokenForTest(
-        ZEGO_APP_ID,
-        ZEGO_SERVER_SECRET,
-        "sala-privada-10s",
-        currentUser.id,
-        `${currentProfile.nombre} ${currentProfile.primer_apellido}`
-      );
-      zegoInstance = ZegoUIKitPrebuilt.create(kitToken);
-      zegoInstance.joinRoom({
-        container: document.getElementById("zego-container"),
-        scenario: { mode: ZegoUIKitPrebuilt.GroupCall },
-        showPreJoinView: false,
-        turnOnCameraWhenJoining: true,
-        turnOnMicrophoneWhenJoining: true
-      });
+      const safeUserId = String(currentUser.id).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24) || "user_1";
+      const safeUserName = `${currentProfile.nombre} ${currentProfile.primer_apellido}`.trim() || "Miembro";
 
-      videoInterval = setInterval(() => {
-        restantes--;
-        document.getElementById("video-timer").textContent = `Tiempo restante: ${restantes}s`;
-        if (restantes <= 0) finalizarVideo();
-      }, 1000);
+      requestAnimationFrame(() => {
+        try {
+          const kitToken = ZegoUIKitPrebuilt.generateKitTokenForTest(
+            Number(ZEGO_APP_ID),
+            ZEGO_SERVER_SECRET,
+            "sala_privada_10s",
+            safeUserId,
+            safeUserName
+          );
+          zegoInstance = ZegoUIKitPrebuilt.create(kitToken);
+          zegoInstance.joinRoom({
+            container,
+            scenario: { mode: ZegoUIKitPrebuilt.GroupCall },
+            showPreJoinView: false,
+            turnOnCameraWhenJoining: true,
+            turnOnMicrophoneWhenJoining: true
+          });
+
+          videoInterval = setInterval(() => {
+            restantes--;
+            document.getElementById("video-timer").textContent = `Tiempo restante: ${Math.max(restantes, 0)}s`;
+            if (restantes <= 0) finalizarVideo();
+          }, 1000);
+        } catch (err) {
+          console.error("Error iniciando ZegoCloud:", err);
+          alert("No se pudo iniciar la videollamada: " + (err?.message || err));
+          finalizarVideo();
+        }
+      });
     }
 
     function finalizarVideo() {
-      if (videoInterval) clearInterval(videoInterval);
-      videoInterval = null;
+      if (videoInterval) {
+        clearInterval(videoInterval);
+        videoInterval = null;
+      }
       if (zegoInstance) {
         try { zegoInstance.destroy(); } catch (e) {}
         zegoInstance = null;
       }
-      document.getElementById("zego-container").innerHTML = "";
-      document.getElementById("video-modal").classList.add("hidden");
+      const container = document.getElementById("zego-container");
+      if (container) container.innerHTML = "";
+      const modal = document.getElementById("video-modal");
+      if (modal) modal.classList.add("hidden");
     }
 
     async function cerrarSesion() {
+      finalizarVideo();
       await sb.auth.signOut();
     }
 
     function escapeHtml(str) {
-      return str.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      return String(str).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
   </script>
 </body>
