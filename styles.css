@@ -485,3 +485,10 @@ header {
   color: #34d399;
   background: var(--bg);
 }
+
+  .once-btn.viewed {
+  border-color: var(--muted);
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.7;
+}
