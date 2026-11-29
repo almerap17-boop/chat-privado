@@ -115,6 +115,20 @@
       </div>
     </header>
 
+    <div class="chat-mode-bar">
+      <div class="mode-switch-group">
+        <button id="pill-group" class="mode-pill active" onclick="cambiarModoChat('group')">💬 Sala general</button>
+        <button id="pill-private" class="mode-pill" onclick="cambiarModoChat('private')">🔒 Privado con Sofi</button>
+      </div>
+      <select id="private-peer-select" class="private-target-select hidden" onchange="seleccionarUsuarioPrivado(this.value)">
+        <option value="">Selecciona un miembro...</option>
+      </select>
+    </div>
+
+    <div id="sofi-busy-banner" class="sofi-busy-banner hidden">
+      📹 Sofi está en videollamada en este momento. Espera un momento para intentar de nuevo.
+    </div>
+
     <div id="messages"></div>
     <div id="typing-indicator"></div>
 
@@ -187,6 +201,11 @@
     let selfiePreviewUrl = null;
     let pendingRegisteredEmail = "";
     let registroEnCurso = false;
+
+    let chatMode = "group";
+    let sofiAdminProfile = null;
+    let selectedPrivatePeerId = "";
+    let sofiEnLlamada = false;
 
     function mostrarModalRegistroExitoso(email) {
       pendingRegisteredEmail = email;
@@ -411,12 +430,157 @@
           document.getElementById("btn-admin").classList.add("hidden");
         }
 
+        await cargarSofiYContactos();
         await cargarConfig();
+        chatMode = "group";
+        actualizarModoUI();
         await cargarMensajes();
         await suscribirTiempoReal();
       } finally {
         isLoadingSession = false;
       }
+    }
+
+    async function cargarSofiYContactos() {
+      const { data: admins } = await sb
+        .from("perfiles")
+        .select("id, nombre, primer_apellido, rol")
+        .eq("rol", "admin")
+        .limit(1);
+      sofiAdminProfile = admins?.[0] || null;
+
+      const select = document.getElementById("private-peer-select");
+      if (currentProfile?.rol === "admin") {
+        const { data: miembros } = await sb
+          .from("perfiles")
+          .select("id, nombre, primer_apellido, pais, ciudad")
+          .neq("id", currentUser.id)
+          .order("nombre", { ascending: true });
+
+        select.innerHTML = '<option value="">Selecciona un miembro...</option>';
+        (miembros || []).forEach((m) => {
+          const opt = document.createElement("option");
+          opt.value = m.id;
+          opt.textContent = `${m.nombre} ${m.primer_apellido}`;
+          select.appendChild(opt);
+        });
+        if (!selectedPrivatePeerId && miembros?.length) {
+          selectedPrivatePeerId = miembros[0].id;
+          select.value = selectedPrivatePeerId;
+        }
+      } else {
+        select.classList.add("hidden");
+        selectedPrivatePeerId = sofiAdminProfile?.id || "";
+      }
+    }
+
+    function actualizarModoUI() {
+      const pillGroup = document.getElementById("pill-group");
+      const pillPrivate = document.getElementById("pill-private");
+      const peerSelect = document.getElementById("private-peer-select");
+      const msgInput = document.getElementById("msg-input");
+
+      pillGroup.classList.toggle("active", chatMode === "group");
+      pillPrivate.classList.toggle("active", chatMode === "private");
+
+      if (currentProfile?.rol === "admin") {
+        pillPrivate.textContent = "🔒 Chats privados 1 a 1";
+        peerSelect.classList.toggle("hidden", chatMode !== "private");
+      } else {
+        pillPrivate.textContent = "🔒 Privado con Sofi";
+        peerSelect.classList.add("hidden");
+      }
+
+      if (chatMode === "private") {
+        msgInput.placeholder = "Escribe un mensaje privado...";
+      } else {
+        msgInput.placeholder = "Escribe un mensaje...";
+      }
+    }
+
+    async function cambiarModoChat(nuevoModo) {
+      if (nuevoModo === chatMode) return;
+      chatMode = nuevoModo;
+      actualizarModoUI();
+      if (chatMode === "private") {
+        if (currentProfile?.rol !== "admin" && !selectedPrivatePeerId) {
+          await cargarSofiYContactos();
+        }
+        await cargarMensajesPrivados();
+      } else {
+        await cargarMensajes();
+      }
+    }
+
+    async function seleccionarUsuarioPrivado(peerId) {
+      selectedPrivatePeerId = peerId;
+      if (chatMode === "private") {
+        await cargarMensajesPrivados();
+      }
+    }
+
+    function coincideConversacionPrivada(msg) {
+      if (!currentUser) return false;
+      const peerId = currentProfile?.rol === "admin"
+        ? selectedPrivatePeerId
+        : (sofiAdminProfile?.id || selectedPrivatePeerId);
+      if (!peerId) return false;
+
+      const par1 = msg.remitente_id === currentUser.id && msg.destinatario_id === peerId;
+      const par2 = msg.remitente_id === peerId && msg.destinatario_id === currentUser.id;
+      return par1 || par2;
+    }
+
+    async function cargarMensajesPrivados() {
+      const cont = document.getElementById("messages");
+      cont.innerHTML = "";
+      if (!currentUser) return;
+
+      const peerId = currentProfile?.rol === "admin"
+        ? selectedPrivatePeerId
+        : (sofiAdminProfile?.id || selectedPrivatePeerId);
+
+      if (!peerId) {
+        cont.innerHTML = '<div style="text-align:center;color:#8696a0;padding:24px;font-size:0.88rem;">Selecciona un miembro para abrir el chat privado 1 a 1.</div>';
+        return;
+      }
+
+      const { data } = await sb
+        .from("mensajes_privados")
+        .select("*")
+        .or(`and(remitente_id.eq.${currentUser.id},destinatario_id.eq.${peerId}),and(remitente_id.eq.${peerId},destinatario_id.eq.${currentUser.id})`)
+        .order("creado_en", { ascending: true })
+        .limit(100);
+
+      (data || []).forEach(renderMensajePrivado);
+      cont.scrollTop = cont.scrollHeight;
+    }
+
+    function renderMensajePrivado(m) {
+      if (!currentUser || !m?.id || document.getElementById("pmsg-" + m.id)) return;
+      const cont = document.getElementById("messages");
+      const esMio = m.remitente_id === currentUser.id;
+      const div = document.createElement("div");
+      div.id = "pmsg-" + m.id;
+      div.className = "msg " + (esMio ? "out" : "in");
+
+      const autor = esMio ? "Tú" : (currentProfile?.rol === "admin" ? "Miembro" : "Sofi");
+      const hora = new Date(m.creado_en || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+      div.innerHTML = `
+        <div class="msg-meta"><span>${escapeHtml(autor)}</span></div>
+        <div class="msg-text">${escapeHtml(m.contenido || "")}</div>
+        <div class="msg-time">${hora}</div>
+      `;
+      cont.appendChild(div);
+      cont.scrollTop = cont.scrollHeight;
+    }
+
+    function actualizarAvisoSofiEnLlamada() {
+      const banner = document.getElementById("sofi-busy-banner");
+      if (!banner) return;
+      const ocupada = Boolean(sofiEnLlamada) && currentProfile?.rol !== "admin";
+      banner.classList.toggle("hidden", !ocupada);
     }
 
     async function cargarConfig() {
@@ -506,6 +670,35 @@
       if (typingStopTimeout) clearTimeout(typingStopTimeout);
       emitActivity(null);
 
+      if (chatMode === "private") {
+        const peerId = currentProfile?.rol === "admin"
+          ? selectedPrivatePeerId
+          : (sofiAdminProfile?.id || selectedPrivatePeerId);
+        if (!peerId) {
+          alert("No hay un chat privado seleccionado.");
+          return;
+        }
+        const { data, error } = await sb
+          .from("mensajes_privados")
+          .insert({
+            remitente_id: currentUser.id,
+            destinatario_id: peerId,
+            contenido: texto,
+            vista_unica: false
+          })
+          .select("*")
+          .single();
+        if (error) {
+          alert("Error enviando mensaje privado: " + error.message);
+          return;
+        }
+        if (data) {
+          renderMensajePrivado(data);
+          await broadcastNewMessage(data, true);
+        }
+        return;
+      }
+
       const { data } = await sb
         .from("mensajes")
         .insert({ autor_id: currentUser.id, contenido: texto, vista_unica: false })
@@ -514,7 +707,7 @@
 
       if (data) {
         renderMensaje(data);
-        await broadcastNewMessage(data);
+        await broadcastNewMessage(data, false);
       }
     }
 
@@ -546,7 +739,7 @@
 
         if (data) {
           renderMensaje(data);
-          await broadcastNewMessage(data);
+          await broadcastNewMessage(data, false);
         }
       } finally {
         notifyPhotoUploading(false);
@@ -670,6 +863,11 @@
     }
 
     async function iniciarVideo10s() {
+      if (sofiEnLlamada && currentProfile?.rol !== "admin") {
+        actualizarAvisoSofiEnLlamada();
+        alert("Sofi está en videollamada en este momento.");
+        return;
+      }
       if (!ZEGO_APP_ID || !ZEGO_SERVER_SECRET) {
         alert("Falta configurar ZEGO_APP_ID y ZEGO_SERVER_SECRET en el código para abrir la cámara en vivo.");
         return;
@@ -691,6 +889,11 @@
       const container = document.getElementById("zego-container");
       modal.classList.remove("hidden");
       container.innerHTML = '<div id="zego-player" style="width:100%;height:100%;"></div>';
+
+      if (currentProfile?.rol === "admin") {
+        sofiEnLlamada = true;
+        actualizarAvisoSofiEnLlamada();
+      }
 
       let restantes = appConfig.video_duracion_seg || 10;
       document.getElementById("video-timer").textContent = `Tiempo restante: ${restantes}s`;
@@ -748,6 +951,10 @@
           }
         } catch (e) {}
         zegoInstance = null;
+      }
+      if (currentProfile?.rol === "admin") {
+        sofiEnLlamada = false;
+        actualizarAvisoSofiEnLlamada();
       }
       const container = document.getElementById("zego-container");
       if (container) container.innerHTML = '<div id="zego-player" style="width:100%;height:100%;"></div>';
