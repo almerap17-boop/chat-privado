@@ -133,10 +133,10 @@
     <div id="typing-indicator"></div>
 
     <div class="chat-bar">
-      <label class="photo-label" title="Enviar foto de vista única" onclick="prepararEnvioFotoPrivada()">
+      <button type="button" class="photo-label" title="Enviar foto de vista única" onclick="activarSelectorFotoUnica()">
         🔥 Foto 1x
-        <input type="file" id="foto-input" accept="image/*" class="hidden" onchange="enviarFotoUnica(event)" />
-      </label>
+      </button>
+      <input type="file" id="foto-input" accept="image/*" class="hidden" onchange="enviarFotoUnica(event)" />
       <input
         type="text"
         id="msg-input"
@@ -207,6 +207,8 @@
     let selectedPrivatePeerId = "";
     let sofiEnLlamada = false;
     let cambiandoModoChat = false;
+    let destinoFotoPendiente = "group";
+    let peerFotoPendiente = "";
 
     function getChatModeStorageKey(uid = currentUser?.id) {
       return `sofi_chat_mode_${uid || "anon"}`;
@@ -523,7 +525,8 @@
 
     function obtenerDestinatarioPrivadoId() {
       if (currentProfile?.rol === "admin") {
-        return selectedPrivatePeerId || document.getElementById("private-peer-select")?.value || "";
+        const selectVal = document.getElementById("private-peer-select")?.value || "";
+        return selectVal || selectedPrivatePeerId || "";
       }
       return sofiAdminProfile?.id || selectedPrivatePeerId || "";
     }
@@ -819,14 +822,28 @@
       return chatMode === "private" || estaMarcadaPrivada;
     }
 
-    function prepararEnvioFotoPrivada() {
-      const peerSelect = document.getElementById("private-peer-select");
+    async function activarSelectorFotoUnica() {
+      if (!currentUser) return;
       if (esChatPrivadoActivo()) {
-        chatMode = "private";
-        if (currentProfile?.rol === "admin" && peerSelect && peerSelect.value) {
-          selectedPrivatePeerId = peerSelect.value;
+        destinoFotoPendiente = "private";
+        let peerId = obtenerDestinatarioPrivadoId();
+        if (!peerId && currentProfile?.rol !== "admin") {
+          await cargarSofiYContactos();
+          peerId = obtenerDestinatarioPrivadoId();
         }
-        guardarPantallaActual();
+        if (!peerId) {
+          alert("Selecciona primero un miembro en Chats privados 1 a 1 antes de enviar una foto privada.");
+          return;
+        }
+        peerFotoPendiente = peerId;
+      } else {
+        destinoFotoPendiente = "group";
+        peerFotoPendiente = "";
+      }
+      const input = document.getElementById("foto-input");
+      if (input) {
+        input.value = "";
+        input.click();
       }
     }
 
@@ -835,17 +852,18 @@
       event.target.value = "";
       if (!file || !currentUser) return;
 
-      prepararEnvioFotoPrivada();
-      const enviarComoPrivado = esChatPrivadoActivo();
+      const enviarComoPrivado = destinoFotoPendiente === "private" || esChatPrivadoActivo();
+      destinoFotoPendiente = "group";
 
       if (enviarComoPrivado) {
-        let peerId = obtenerDestinatarioPrivadoId();
+        let peerId = peerFotoPendiente || obtenerDestinatarioPrivadoId();
+        peerFotoPendiente = "";
         if (!peerId && currentProfile?.rol !== "admin") {
           await cargarSofiYContactos();
           peerId = obtenerDestinatarioPrivadoId();
         }
         if (!peerId) {
-          alert("Envío cancelado por seguridad: selecciona primero un miembro en Chats privados 1 a 1 para que la foto no se envíe a la sala general.");
+          alert("Envío cancelado: no hay un destinatario privado seleccionado.");
           return;
         }
 
@@ -889,6 +907,7 @@
         return;
       }
 
+      peerFotoPendiente = "";
       if (chatMode !== "group") {
         alert("Envío cancelado: el modo de chat no está en Sala general.");
         return;
@@ -1222,3 +1241,6 @@
   </script>
 </body>
 </html>
+```[cite: 19]
+
+¿Ya lograste subirlo junto con `realtime.js` y probar que las fotos privadas queden solo en el chat 1 a 1?
