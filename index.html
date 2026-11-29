@@ -206,6 +206,7 @@
     let sofiAdminProfile = null;
     let selectedPrivatePeerId = "";
     let sofiEnLlamada = false;
+    let cambiandoModoChat = false;
 
     function mostrarModalRegistroExitoso(email) {
       pendingRegisteredEmail = email;
@@ -474,56 +475,66 @@
       }
     }
 
+    function obtenerDestinatarioPrivadoId() {
+      if (currentProfile?.rol === "admin") {
+        return selectedPrivatePeerId || document.getElementById("private-peer-select")?.value || "";
+      }
+      return sofiAdminProfile?.id || selectedPrivatePeerId || "";
+    }
+
     function actualizarModoUI() {
       const pillGroup = document.getElementById("pill-group");
       const pillPrivate = document.getElementById("pill-private");
       const peerSelect = document.getElementById("private-peer-select");
       const msgInput = document.getElementById("msg-input");
 
-      pillGroup.classList.toggle("active", chatMode === "group");
-      pillPrivate.classList.toggle("active", chatMode === "private");
+      const esPrivado = chatMode === "private";
+      pillGroup.classList.toggle("active", !esPrivado);
+      pillPrivate.classList.toggle("active", esPrivado);
 
       if (currentProfile?.rol === "admin") {
         pillPrivate.textContent = "🔒 Chats privados 1 a 1";
-        peerSelect.classList.toggle("hidden", chatMode !== "private");
+        peerSelect.classList.toggle("hidden", !esPrivado);
       } else {
         pillPrivate.textContent = "🔒 Privado con Sofi";
         peerSelect.classList.add("hidden");
       }
 
-      if (chatMode === "private") {
-        msgInput.placeholder = "Escribe un mensaje privado...";
-      } else {
-        msgInput.placeholder = "Escribe un mensaje...";
-      }
+      msgInput.placeholder = esPrivado
+        ? "Escribe un mensaje privado..."
+        : "Escribe un mensaje...";
     }
 
     async function cambiarModoChat(nuevoModo) {
-      if (nuevoModo === chatMode) return;
-      chatMode = nuevoModo;
-      actualizarModoUI();
-      if (chatMode === "private") {
-        if (currentProfile?.rol !== "admin" && !selectedPrivatePeerId) {
-          await cargarSofiYContactos();
+      if (cambiandoModoChat) return;
+      cambiandoModoChat = true;
+      try {
+        chatMode = nuevoModo === "private" ? "private" : "group";
+        actualizarModoUI();
+
+        if (chatMode === "private") {
+          if (currentProfile?.rol !== "admin" && !obtenerDestinatarioPrivadoId()) {
+            await cargarSofiYContactos();
+          }
+          await cargarMensajesPrivados();
+        } else {
+          await cargarMensajes();
         }
-        await cargarMensajesPrivados();
-      } else {
-        await cargarMensajes();
+      } finally {
+        cambiandoModoChat = false;
       }
     }
 
     async function seleccionarUsuarioPrivado(peerId) {
-      selectedPrivatePeerId = peerId;
+      selectedPrivatePeerId = peerId || "";
       if (chatMode === "private") {
         await cargarMensajesPrivados();
       }
     }
 
     function coincideConversacionPrivada(msg) {
-      if (!currentUser) return false;
-      const peerId = currentProfile?.rol === "admin"
-        ? selectedPrivatePeerId
-        : (sofiAdminProfile?.id || selectedPrivatePeerId);
+      if (!currentUser || !msg) return false;
+      const peerId = obtenerDestinatarioPrivadoId();
       if (!peerId) return false;
 
       const par1 = msg.remitente_id === currentUser.id && msg.destinatario_id === peerId;
@@ -536,21 +547,23 @@
       cont.innerHTML = "";
       if (!currentUser) return;
 
-      const peerId = currentProfile?.rol === "admin"
-        ? selectedPrivatePeerId
-        : (sofiAdminProfile?.id || selectedPrivatePeerId);
-
+      const peerId = obtenerDestinatarioPrivadoId();
       if (!peerId) {
-        cont.innerHTML = '<div style="text-align:center;color:#8696a0;padding:24px;font-size:0.88rem;">Selecciona un miembro para abrir el chat privado 1 a 1.</div>';
+        cont.innerHTML = '<div style="text-align:center;color:#8696a0;padding:24px;font-size:0.88rem;">No se encontró el chat privado disponible en este momento.</div>';
         return;
       }
 
-      const { data } = await sb
+      const { data, error } = await sb
         .from("mensajes_privados")
         .select("*")
         .or(`and(remitente_id.eq.${currentUser.id},destinatario_id.eq.${peerId}),and(remitente_id.eq.${peerId},destinatario_id.eq.${currentUser.id})`)
         .order("creado_en", { ascending: true })
         .limit(100);
+
+      if (error) {
+        cont.innerHTML = `<div style="text-align:center;color:#f87171;padding:20px;font-size:0.85rem;">Error cargando chat privado: ${escapeHtml(error.message)}</div>`;
+        return;
+      }
 
       (data || []).forEach(renderMensajePrivado);
       cont.scrollTop = cont.scrollHeight;
@@ -666,18 +679,24 @@
       const input = document.getElementById("msg-input");
       const texto = input.value.trim();
       if (!texto || !currentUser) return;
-      input.value = "";
-      if (typingStopTimeout) clearTimeout(typingStopTimeout);
-      emitActivity(null);
 
-      if (chatMode === "private") {
-        const peerId = currentProfile?.rol === "admin"
-          ? selectedPrivatePeerId
-          : (sofiAdminProfile?.id || selectedPrivatePeerId);
+      const esModoPrivado = chatMode === "private";
+
+      if (esModoPrivado) {
+        let peerId = obtenerDestinatarioPrivadoId();
+        if (!peerId && currentProfile?.rol !== "admin") {
+          await cargarSofiYContactos();
+          peerId = obtenerDestinatarioPrivadoId();
+        }
         if (!peerId) {
-          alert("No hay un chat privado seleccionado.");
+          alert("No se pudo identificar el destino del chat privado. Selecciona un miembro o intenta de nuevo.");
           return;
         }
+
+        input.value = "";
+        if (typingStopTimeout) clearTimeout(typingStopTimeout);
+        emitActivity(null);
+
         const { data, error } = await sb
           .from("mensajes_privados")
           .insert({
@@ -688,25 +707,41 @@
           })
           .select("*")
           .single();
+
         if (error) {
           alert("Error enviando mensaje privado: " + error.message);
+          input.value = texto;
           return;
         }
         if (data) {
-          renderMensajePrivado(data);
+          if (chatMode === "private") {
+            renderMensajePrivado(data);
+          }
           await broadcastNewMessage(data, true);
         }
         return;
       }
 
-      const { data } = await sb
+      input.value = "";
+      if (typingStopTimeout) clearTimeout(typingStopTimeout);
+      emitActivity(null);
+
+      const { data, error } = await sb
         .from("mensajes")
         .insert({ autor_id: currentUser.id, contenido: texto, vista_unica: false })
         .select("*, perfiles(nombre, primer_apellido, pais, ciudad)")
         .single();
 
+      if (error) {
+        alert("Error enviando mensaje: " + error.message);
+        input.value = texto;
+        return;
+      }
+
       if (data) {
-        renderMensaje(data);
+        if (chatMode === "group") {
+          renderMensaje(data);
+        }
         await broadcastNewMessage(data, false);
       }
     }
