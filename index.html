@@ -291,7 +291,6 @@
     let activePrivatePeerId = "";
     let rejectedRoomId = "";
 
-
     const PASS_ORDERS_KEY = "sofi_pass_orders_v1";
     let ordenesCache = [];
     let supabaseOrdersEnabled = true;
@@ -435,10 +434,13 @@
         String(o.id) === String(orderId) ? { ...o, status: "used", used_at: usedAt } : o
       );
 
-      await sb.from("ordenes_pases")
-        .update({ status: "used", used_at: usedAt })
-        .eq("id", orderId)
-        .catch(() => {});
+      try {
+        await sb.from("ordenes_pases")
+          .update({ status: "used", used_at: usedAt })
+          .eq("id", orderId);
+      } catch (e) {
+        console.warn("No se pudo marcar orden como usada en Supabase:", e);
+      }
 
       actualizarUIEmision();
     }
@@ -525,10 +527,6 @@
       await seleccionarUsuarioPrivado(String(userId));
     }
 
-
-
-
-    
     function abrirPerfilSofi() {
       if (currentProfile?.rol === "admin") return;
       document.getElementById("sofi-profile-modal")?.classList.remove("hidden");
