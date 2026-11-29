@@ -176,7 +176,7 @@
     <div class="modal-box" style="text-align:left; border: 2px solid #00a884;">
       <h3 style="color:#34d399; text-align:center;">💵 Verificación de pagos y pases</h3>
       <p style="margin:8px 0 12px; font-size:0.86rem; color:#cbd5e1;">
-        Revisa tu pasarela o registro de cobro y confirma el pago del usuario para habilitar su llamada de 5 o 10 min.
+        Revisa tu medio de cobro y confirma el pago del usuario para habilitar su llamada de 5 o 10 min.
       </p>
       <div id="sofi-payments-list" style="max-height:320px; overflow-y:auto;"></div>
       <button class="btn" style="background:#374151; margin-top:14px;" onclick="cerrarGestorPagosSofi()">Cerrar</button>
@@ -235,8 +235,8 @@
         <strong>Normas para el usuario:</strong> solo parte trasera (sin cara ni frente), audio de Sofi desactivado para seguir indicaciones, sin exigir fuera de lo acordado.
       </div>
       <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-bottom:12px;">
-        <button class="btn" onclick="registrarSolicitudYPasarela('5m')">Pagar 5 min (20 USD)</button>
-        <button class="btn" style="background:#0284c7;" onclick="registrarSolicitudYPasarela('10m')">Pagar 10 min (35 USD)</button>
+        <button class="btn" onclick="registrarSolicitudYPasarela('5m')">Pedir 5 min (20 USD)</button>
+        <button class="btn" style="background:#0284c7;" onclick="registrarSolicitudYPasarela('10m')">Pedir 10 min (35 USD)</button>
         <button class="btn" style="background:#0f766e;" onclick="solicitarPaseEnChat('5m')">Avisar en chat</button>
       </div>
       <h4 style="margin:8px 0 6px; font-size:0.9rem; color:#34d399;">📜 Tu historial de transacciones con Sofi</h4>
@@ -252,7 +252,7 @@
     const ZEGO_APP_ID = 786374037;
     const ZEGO_SERVER_SECRET = "9866e034acd7602c3d823f658d8e44ad";
 
-    // Pega aquí tus enlaces de checkout (ej. Paddle) cuando los tengas listos
+    // Pega aquí tus enlaces de checkout si usas enlace externo; si queda vacío, coordina directo en chat privado
     const PADDLE_5MIN_URL = "";
     const PADDLE_10MIN_URL = "";
 
@@ -289,10 +289,11 @@
     let pendingPrivateCall = null;
     let activePrivateRoomId = "";
     let activePrivatePeerId = "";
-    let activePassOrderId = "";
     let rejectedRoomId = "";
 
     const PASS_ORDERS_KEY = "sofi_pass_orders_v1";
+    let ordenesCache = [];
+    let supabaseOrdersEnabled = true;
 
     function formatearReloj(seg) {
       const total = Math.max(0, Number(seg) || 0);
@@ -304,7 +305,7 @@
       return `${rem}s`;
     }
 
-    function leerOrdenesPases() {
+    function leerOrdenesLocal() {
       try {
         const list = JSON.parse(localStorage.getItem(PASS_ORDERS_KEY) || "[]");
         return Array.isArray(list) ? list : [];
@@ -313,47 +314,112 @@
       }
     }
 
-    function guardarOrdenesPases(list) {
+    function guardarOrdenesLocal(list) {
       try {
         localStorage.setItem(PASS_ORDERS_KEY, JSON.stringify(list));
       } catch (e) {}
     }
 
-    function crearOrdenPase(userId, userName, planKey) {
+    function mezclarOrdenes(dbList, localList) {
+      const map = new Map();
+      (localList || []).forEach((o) => { if (o?.id) map.set(String(o.id), o); });
+      (dbList || []).forEach((o) => { if (o?.id) map.set(String(o.id), o); });
+      return [...map.values()].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+    }
+
+    async function sincronizarOrdenesPases() {
+      const localList = leerOrdenesLocal();
+      if (!currentUser || !supabaseOrdersEnabled) {
+        ordenesCache = localList;
+        return ordenesCache;
+      }
+      try {
+        let query = sb.from("ordenes_pases").select("*").order("created_at", { ascending: false }).limit(200);
+        if (currentProfile?.rol !== "admin") {
+          query = query.eq("user_id", currentUser.id);
+        }
+        const { data, error } = await query;
+        if (error) {
+          ordenesCache = localList;
+          return ordenesCache;
+        }
+        ordenesCache = mezclarOrdenes(data || [], localList);
+        guardarOrdenesLocal(ordenesCache);
+        return ordenesCache;
+      } catch (e) {
+        ordenesCache = localList;
+        return ordenesCache;
+      }
+    }
+
+    function leerOrdenesPases() {
+      if (!ordenesCache.length) {
+        ordenesCache = leerOrdenesLocal();
+      }
+      return ordenesCache;
+    }
+
+    async function crearOrdenPase(userId, userName, planKey) {
       const plan = PLANES_USD[planKey] || PLANES_USD["5m"];
-      const orders = leerOrdenesPases();
       const nueva = {
-        id: "ord_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+        id: crypto?.randomUUID ? crypto.randomUUID() : ("ord_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7)),
         user_id: String(userId),
         user_name: userName || "Miembro",
         plan: planKey,
         plan_label: plan.label,
         seconds: plan.seconds,
         usd: plan.usd,
-        status: "pending", // pending | confirmed | used
+        status: "pending",
         created_at: new Date().toISOString()
       };
-      orders.unshift(nueva);
-      guardarOrdenesPases(orders);
+
+      const updated = [nueva, ...leerOrdenesPases()];
+      ordenesCache = updated;
+      guardarOrdenesLocal(updated);
+
+      if (supabaseOrdersEnabled && currentUser) {
+        const { error } = await sb.from("ordenes_pases").insert(nueva);
+        if (error) {
+          console.warn("Tabla ordenes_pases aún no creada o sin permiso, usando respaldo local:", error.message);
+        }
+      }
       return nueva;
     }
 
-    function confirmarOrdenPase(orderId) {
+    async function confirmarOrdenPase(orderId) {
       if (currentProfile?.rol !== "admin") return;
-      const orders = leerOrdenesPases().map((o) =>
-        o.id === orderId ? { ...o, status: "confirmed", confirmed_at: new Date().toISOString() } : o
+      const confirmedAt = new Date().toISOString();
+      const updated = leerOrdenesPases().map((o) =>
+        String(o.id) === String(orderId) ? { ...o, status: "confirmed", confirmed_at: confirmedAt } : o
       );
-      guardarOrdenesPases(orders);
-      abrirGestorPagosSofi();
+      ordenesCache = updated;
+      guardarOrdenesLocal(updated);
+
+      if (supabaseOrdersEnabled) {
+        await sb.from("ordenes_pases")
+          .update({ status: "confirmed", confirmed_at: confirmedAt })
+          .eq("id", orderId)
+          .catch(() => {});
+      }
+      await abrirGestorPagosSofi();
       actualizarUIEmision();
     }
 
-    function marcarOrdenUsada(orderId) {
+    async function marcarOrdenUsada(orderId) {
       if (!orderId) return;
-      const orders = leerOrdenesPases().map((o) =>
-        o.id === orderId ? { ...o, status: "used", used_at: new Date().toISOString() } : o
+      const usedAt = new Date().toISOString();
+      const updated = leerOrdenesPases().map((o) =>
+        String(o.id) === String(orderId) ? { ...o, status: "used", used_at: usedAt } : o
       );
-      guardarOrdenesPases(orders);
+      ordenesCache = updated;
+      guardarOrdenesLocal(updated);
+
+      if (supabaseOrdersEnabled) {
+        await sb.from("ordenes_pases")
+          .update({ status: "used", used_at: usedAt })
+          .eq("id", orderId)
+          .catch(() => {});
+      }
       actualizarUIEmision();
     }
 
@@ -364,9 +430,10 @@
       ) || null;
     }
 
-    function renderHistorialUsuario() {
+    async function renderHistorialUsuario() {
       const box = document.getElementById("user-tx-history");
       if (!box || !currentUser?.id) return;
+      await sincronizarOrdenesPases();
       const mias = leerOrdenesPases().filter((o) => String(o.user_id) === String(currentUser.id));
       if (!mias.length) {
         box.innerHTML = '<div style="color:#94a3b8;padding:6px;">Aún no tienes transacciones registradas con Sofi.</div>';
@@ -381,18 +448,19 @@
             : '<span style="color:#fbbf24;">Pendiente de verificación</span>';
         const fecha = new Date(o.created_at).toLocaleString([], { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
         return `<div style="padding:6px 4px;border-bottom:1px solid #202c33;">
-          <div><strong>Pase ${o.plan_label}</strong> (${o.usd} USD) — ${estadoTexto}</div>
+          <div><strong>Pase ${escapeHtml(o.plan_label)}</strong> (${o.usd} USD) — ${estadoTexto}</div>
           <div style="color:#94a3b8;font-size:0.76rem;">${fecha}</div>
         </div>`;
       }).join("");
     }
 
-    function abrirGestorPagosSofi() {
+    async function abrirGestorPagosSofi() {
       if (currentProfile?.rol !== "admin") return;
       const modal = document.getElementById("sofi-payments-modal");
       const listEl = document.getElementById("sofi-payments-list");
       if (!modal || !listEl) return;
 
+      await sincronizarOrdenesPases();
       const orders = leerOrdenesPases();
       if (!orders.length) {
         listEl.innerHTML = '<div style="color:#94a3b8;padding:12px;font-size:0.86rem;">No hay solicitudes de pases registradas todavía.</div>';
@@ -473,10 +541,10 @@
       } catch (e) {}
     }
 
-    function abrirOpcion5Min() {
+    async function abrirOpcion5Min() {
       if (currentProfile?.rol === "admin") return;
-      renderHistorialUsuario();
       document.getElementById("vip-5min-modal")?.classList.remove("hidden");
+      await renderHistorialUsuario();
     }
 
     function cerrarModal5Min() {
@@ -486,8 +554,8 @@
     async function registrarSolicitudYPasarela(planKey = "5m") {
       if (currentProfile?.rol === "admin" || !currentUser) return;
       const nombreCompleto = `${currentProfile.nombre || ""} ${currentProfile.primer_apellido || ""}`.trim() || "Miembro";
-      crearOrdenPase(currentUser.id, nombreCompleto, planKey);
-      renderHistorialUsuario();
+      await crearOrdenPase(currentUser.id, nombreCompleto, planKey);
+      await renderHistorialUsuario();
 
       const url = planKey === "10m" ? PADDLE_10MIN_URL : PADDLE_5MIN_URL;
       if (url && url.trim().length > 0) {
@@ -742,6 +810,7 @@
         }
         currentUser = null;
         currentProfile = null;
+        ordenesCache = [];
         document.getElementById("auth-screen").classList.remove("hidden");
         document.getElementById("app-screen").classList.add("hidden");
       }
@@ -780,6 +849,7 @@
 
         await cargarSofiYContactos();
         await cargarConfig();
+        await sincronizarOrdenesPases();
         actualizarModoUI();
 
         if (chatMode === "private") {
@@ -905,6 +975,7 @@
       if (typeof emitActivity === "function") emitActivity(null);
       selectedPrivatePeerId = peerId || "";
       guardarPantallaActual();
+      await sincronizarOrdenesPases();
       actualizarUIEmision();
       if (typeof renderActivityIndicator === "function") {
         renderActivityIndicator();
@@ -1496,7 +1567,7 @@
         actualizarUIEmision();
         return;
       }
-      marcarOrdenUsada(pase.id);
+      await marcarOrdenUsada(pase.id);
       await lanzarLlamadaPrivadaZego(peerId, pase.seconds, `pase_${pase.plan}`);
     }
 
