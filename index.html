@@ -832,15 +832,17 @@
       }
     }
 
-    async function enviarFotoUnica(event) {
-      const file = event.target.files[0];
-      event.target.value = "";
+   async function enviarFotoUnica(event) {
+      const inputEl = event?.target || document.getElementById("foto-input");
+      const file = inputEl?.files?.[0];
       if (!file || !currentUser) return;
 
       const enviarComoPrivado = destinoFotoPendiente === "private" || esChatPrivadoActivo();
       let peerId = peerFotoPendiente || obtenerDestinatarioPrivadoId();
       destinoFotoPendiente = "group";
       peerFotoPendiente = "";
+
+      if (inputEl) inputEl.value = "";
 
       if (enviarComoPrivado) {
         if (!peerId && currentProfile?.rol !== "admin") {
@@ -854,11 +856,19 @@
 
         notifyPhotoUploading(true);
         try {
-          const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
+          const rawExt = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
+          const ext = rawExt || "jpg";
           const filePath = `privados/${currentUser.id}/${Date.now()}.${ext}`;
 
-          const { error: upErr } = await sb.storage.from("vista-unica").upload(filePath, file);
+          const { error: upErr } = await sb.storage
+            .from("vista-unica")
+            .upload(filePath, file, {
+              contentType: file.type || "image/jpeg",
+              upsert: false
+            });
+
           if (upErr) {
+            console.error("Error upload foto privada:", upErr);
             alert("Error subiendo foto privada: " + upErr.message);
             return;
           }
@@ -868,6 +878,7 @@
             .insert({
               remitente_id: currentUser.id,
               destinatario_id: peerId,
+              contenido: null,
               foto_path: filePath,
               vista_unica: true
             })
@@ -875,6 +886,7 @@
             .single();
 
           if (insErr) {
+            console.error("Error insert mensajes_privados:", insErr);
             await sb.storage.from("vista-unica").remove([filePath]);
             alert("Error guardando foto privada: " + insErr.message);
             return;
@@ -884,8 +896,13 @@
             if (chatMode === "private" && coincideConversacionPrivada(data)) {
               renderMensajePrivado(data);
             }
-            await broadcastNewMessage(data, true);
+            if (typeof broadcastNewMessage === "function") {
+              await broadcastNewMessage(data, true);
+            }
           }
+        } catch (err) {
+          console.error("Excepción enviando foto privada:", err);
+          alert("Ocurrió un error al enviar la foto privada: " + (err?.message || err));
         } finally {
           notifyPhotoUploading(false);
         }
@@ -899,11 +916,19 @@
 
       notifyPhotoUploading(true);
       try {
-        const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
+        const rawExt = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
+        const ext = rawExt || "jpg";
         const filePath = `general/${currentUser.id}/${Date.now()}.${ext}`;
 
-        const { error: upErr } = await sb.storage.from("vista-unica").upload(filePath, file);
+        const { error: upErr } = await sb.storage
+          .from("vista-unica")
+          .upload(filePath, file, {
+            contentType: file.type || "image/jpeg",
+            upsert: false
+          });
+
         if (upErr) {
+          console.error("Error upload foto general:", upErr);
           alert("Error subiendo foto: " + upErr.message);
           return;
         }
@@ -912,6 +937,7 @@
           .from("mensajes")
           .insert({
             autor_id: currentUser.id,
+            contenido: null,
             foto_path: filePath,
             vista_unica: true
           })
@@ -919,6 +945,7 @@
           .single();
 
         if (pubErr) {
+          console.error("Error insert mensajes:", pubErr);
           await sb.storage.from("vista-unica").remove([filePath]);
           alert("Error enviando foto a la sala general: " + pubErr.message);
           return;
@@ -928,8 +955,13 @@
           if (chatMode === "group") {
             renderMensaje(data);
           }
-          await broadcastNewMessage(data, false);
+          if (typeof broadcastNewMessage === "function") {
+            await broadcastNewMessage(data, false);
+          }
         }
+      } catch (err) {
+        console.error("Excepción enviando foto general:", err);
+        alert("Ocurrió un error al enviar la foto: " + (err?.message || err));
       } finally {
         notifyPhotoUploading(false);
       }
