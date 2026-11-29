@@ -133,14 +133,14 @@
     <div id="typing-indicator"></div>
 
     <div class="chat-bar">
-      <label class="photo-label" title="Enviar foto de vista única" onpointerdown="capturarDestinoFoto()" onclick="capturarDestinoFoto()">
+      <label id="btn-foto-1x" class="photo-label hidden" title="Enviar foto privada de vista única" onpointerdown="capturarDestinoFoto()" onclick="capturarDestinoFoto()">
         🔥 Foto 1x
         <input type="file" id="foto-input" accept="image/*" style="display:none;" onchange="enviarFotoUnica(event)" />
       </label>
       <input
         type="text"
         id="msg-input"
-        placeholder="Escribe un mensaje..."
+        placeholder="Escribe un mensaje en la sala..."
         oninput="notifyTyping()"
         onkeydown="if(event.key==='Enter') enviarMensaje()"
       />
@@ -159,7 +159,7 @@
     <div class="modal-box">
       <h3>Panel de Dueño / Admin</h3>
       <div style="margin-bottom:16px; padding:12px; background:#202c33; border-radius:10px;">
-        <p style="font-size:0.9rem; margin-bottom:8px;">Videollamadas en vivo (máx. 10 segundos)</p>
+        <p style="font-size:0.9rem; margin-bottom:8px;">Videollamadas privadas 1 a 1 (máx. 10 segundos)</p>
         <button id="toggle-video-btn" class="btn" onclick="toggleVideoGlobal()">Activar videollamadas</button>
       </div>
       <h4 style="margin-bottom:8px; font-size:0.95rem;">Usuarios registrados</h4>
@@ -168,7 +168,7 @@
     </div>
   </div>
 
-  <!-- MODAL VIDEOLLAMADA 10 SEGUNDOS -->
+  <!-- MODAL VIDEOLLAMADA PRIVADA 10 SEGUNDOS -->
   <div id="video-modal" class="modal hidden">
     <div id="video-box">
       <div id="video-timer">Tiempo restante: 10s</div>
@@ -207,7 +207,6 @@
     let selectedPrivatePeerId = "";
     let sofiEnLlamada = false;
     let cambiandoModoChat = false;
-    let destinoFotoPendiente = "group";
     let peerFotoPendiente = "";
 
     function getChatModeStorageKey(uid = currentUser?.id) {
@@ -274,26 +273,25 @@
       box.classList.remove("hidden");
     }
 
-    function getViewedPhotosKey(isPrivate = false) {
-      const prefix = isPrivate ? "sofi_viewed_priv_1x_" : "sofi_viewed_1x_";
-      return `${prefix}${currentUser?.id || "anon"}`;
+    function getViewedPhotosKey() {
+      return `sofi_viewed_priv_1x_${currentUser?.id || "anon"}`;
     }
 
-    function hasViewedPhoto(msgId, isPrivate = false) {
+    function hasViewedPhoto(msgId) {
       try {
-        const list = JSON.parse(localStorage.getItem(getViewedPhotosKey(isPrivate)) || "[]");
+        const list = JSON.parse(localStorage.getItem(getViewedPhotosKey()) || "[]");
         return list.includes(Number(msgId));
       } catch (e) {
         return false;
       }
     }
 
-    function markPhotoViewed(msgId, isPrivate = false) {
+    function markPhotoViewed(msgId) {
       try {
-        const list = JSON.parse(localStorage.getItem(getViewedPhotosKey(isPrivate)) || "[]");
+        const list = JSON.parse(localStorage.getItem(getViewedPhotosKey()) || "[]");
         if (!list.includes(Number(msgId))) {
           list.push(Number(msgId));
-          localStorage.setItem(getViewedPhotosKey(isPrivate), JSON.stringify(list));
+          localStorage.setItem(getViewedPhotosKey(), JSON.stringify(list));
         }
       } catch (e) {}
     }
@@ -542,10 +540,16 @@
       const pillPrivate = document.getElementById("pill-private");
       const peerSelect = document.getElementById("private-peer-select");
       const msgInput = document.getElementById("msg-input");
+      const btnFoto1x = document.getElementById("btn-foto-1x");
 
       const esPrivado = chatMode === "private";
       pillGroup.classList.toggle("active", !esPrivado);
       pillPrivate.classList.toggle("active", esPrivado);
+
+      // Fotos de vista única 1x EXCLUSIVAS del chat privado
+      if (btnFoto1x) {
+        btnFoto1x.classList.toggle("hidden", !esPrivado);
+      }
 
       if (currentProfile?.rol === "admin") {
         pillPrivate.textContent = "🔒 Chats privados 1 a 1";
@@ -557,16 +561,23 @@
 
       msgInput.placeholder = esPrivado
         ? "Escribe un mensaje privado..."
-        : "Escribe un mensaje...";
+        : "Escribe un mensaje en la sala...";
+
+      actualizarUIEmision();
     }
 
     async function cambiarModoChat(nuevoModo) {
       if (cambiandoModoChat) return;
       cambiandoModoChat = true;
       try {
+        if (typeof emitActivity === "function") emitActivity(null);
         chatMode = nuevoModo === "private" ? "private" : "group";
         guardarPantallaActual();
         actualizarModoUI();
+
+        if (typeof refrescarIndicadorActividad === "function") {
+          refrescarIndicadorActividad();
+        }
 
         if (chatMode === "private") {
           if (currentProfile?.rol !== "admin" && !obtenerDestinatarioPrivadoId()) {
@@ -582,8 +593,13 @@
     }
 
     async function seleccionarUsuarioPrivado(peerId) {
+      if (typeof emitActivity === "function") emitActivity(null);
       selectedPrivatePeerId = peerId || "";
       guardarPantallaActual();
+      actualizarUIEmision();
+      if (typeof refrescarIndicadorActividad === "function") {
+        refrescarIndicadorActividad();
+      }
       if (chatMode === "private") {
         await cargarMensajesPrivados();
       }
@@ -606,7 +622,7 @@
 
       const peerId = obtenerDestinatarioPrivadoId();
       if (!peerId) {
-        cont.innerHTML = '<div style="text-align:center;color:#8696a0;padding:24px;font-size:0.88rem;">No se encontró el chat privado disponible en este momento.</div>';
+        cont.innerHTML = '<div style="text-align:center;color:#8696a0;padding:24px;font-size:0.88rem;">Selecciona un miembro para abrir el chat privado.</div>';
         return;
       }
 
@@ -641,7 +657,7 @@
       if (m.vista_unica && m.foto_path) {
         if (esMio) {
           cuerpo = `<div id="ponce-${m.id}" class="once-btn viewed">🔥 Foto privada 1x enviada (no visible para ti)</div>`;
-        } else if (hasViewedPhoto(m.id, true)) {
+        } else if (hasViewedPhoto(m.id)) {
           cuerpo = `<div id="ponce-${m.id}" class="once-btn viewed">✓ Foto privada 1x abierta</div>`;
         } else {
           cuerpo = `
@@ -682,13 +698,20 @@
 
     function actualizarUIEmision() {
       const btnVid = document.getElementById("btn-video");
-      if (appConfig.video_activa) {
-        btnVid.classList.remove("hidden");
-        btnVid.classList.add("video-on");
-      } else {
-        btnVid.classList.add("hidden");
-        btnVid.classList.remove("video-on");
+      const esPrivado = chatMode === "private";
+      const tieneDestinoPrivado = Boolean(obtenerDestinatarioPrivadoId());
+
+      // Videollamadas 10s EXCLUSIVAS dentro de Chats privados 1 a 1
+      if (btnVid) {
+        if (appConfig.video_activa && esPrivado && tieneDestinoPrivado) {
+          btnVid.classList.remove("hidden");
+          btnVid.classList.add("video-on");
+        } else {
+          btnVid.classList.add("hidden");
+          btnVid.classList.remove("video-on");
+        }
       }
+
       const toggleBtn = document.getElementById("toggle-video-btn");
       if (toggleBtn) {
         toggleBtn.textContent = appConfig.video_activa ? "Apagar videollamadas" : "Activar videollamadas";
@@ -720,27 +743,10 @@
       const autor = m.perfiles ? `${m.perfiles.nombre} ${m.perfiles.primer_apellido}` : (m.autor_nombre || "Miembro");
       const hora = new Date(m.creado_en || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       const adminDel = currentProfile?.rol === "admin"
-        ? `<button class="del-msg" onclick="borrarMensaje(${m.id}, '${m.foto_path || ""}')">🗑️</button>`
+        ? `<button class="del-msg" onclick="borrarMensaje(${m.id})">🗑️</button>`
         : "";
 
-      let cuerpo = "";
-      if (m.vista_unica && m.foto_path) {
-        if (esMio) {
-          cuerpo = `<div id="once-${m.id}" class="once-btn viewed">🔥 Foto de vista única enviada (no visible para ti)</div>`;
-        } else if (hasViewedPhoto(m.id, false)) {
-          cuerpo = `<div id="once-${m.id}" class="once-btn viewed">✓ Foto de vista única abierta</div>`;
-        } else {
-          cuerpo = `
-            <div id="once-${m.id}" class="once-btn"
-              oncontextmenu="return false"
-              onmousedown="abrirFotoUnica(event, ${m.id}, '${m.autor_id}', '${m.foto_path}')"
-              ontouchstart="abrirFotoUnica(event, ${m.id}, '${m.autor_id}', '${m.foto_path}')">
-              🔥 Mantén presionado para ver foto (1x)
-            </div>`;
-        }
-      } else {
-        cuerpo = `<div class="msg-text">${escapeHtml(m.contenido || "")}</div>`;
-      }
+      const cuerpo = `<div class="msg-text">${escapeHtml(m.contenido || "")}</div>`;
 
       div.innerHTML = `
         <div class="msg-meta"><span>${escapeHtml(autor)}</span>${adminDel}</div>
@@ -757,21 +763,19 @@
         const texto = input.value.trim();
         if (!texto || !currentUser) return;
 
-        const esModoPrivado = chatMode === "private";
-
-        if (esModoPrivado) {
+        if (chatMode === "private") {
           let peerId = obtenerDestinatarioPrivadoId();
           if (!peerId && currentProfile?.rol !== "admin") {
             await cargarSofiYContactos();
             peerId = obtenerDestinatarioPrivadoId();
           }
           if (!peerId) {
-            alert("No se pudo identificar el destino del chat privado. Selecciona un miembro o intenta de nuevo.");
+            alert("Selecciona primero un miembro para enviar un mensaje privado.");
             return;
           }
 
           input.value = "";
-          if (typingStopTimeout) clearTimeout(typingStopTimeout);
+          if (typeof typingStopTimeout !== "undefined" && typingStopTimeout) clearTimeout(typingStopTimeout);
           if (typeof emitActivity === "function") emitActivity(null);
 
           const { data, error } = await sb
@@ -802,7 +806,7 @@
         }
 
         input.value = "";
-        if (typingStopTimeout) clearTimeout(typingStopTimeout);
+        if (typeof typingStopTimeout !== "undefined" && typingStopTimeout) clearTimeout(typingStopTimeout);
         if (typeof emitActivity === "function") emitActivity(null);
 
         const { data, error } = await sb
@@ -831,18 +835,10 @@
       }
     }
 
-    function esChatPrivadoActivo() {
-      const pillPrivate = document.getElementById("pill-private");
-      const estaMarcadaPrivada = Boolean(pillPrivate && pillPrivate.classList.contains("active"));
-      return chatMode === "private" || estaMarcadaPrivada;
-    }
-
     function capturarDestinoFoto() {
-      if (esChatPrivadoActivo()) {
-        destinoFotoPendiente = "private";
+      if (chatMode === "private") {
         peerFotoPendiente = obtenerDestinatarioPrivadoId();
       } else {
-        destinoFotoPendiente = "group";
         peerFotoPendiente = "";
       }
     }
@@ -850,90 +846,32 @@
     async function enviarFotoUnica(event) {
       const inputEl = event?.target || document.getElementById("foto-input");
       const file = inputEl?.files?.[0];
+      if (inputEl) inputEl.value = "";
       if (!file || !currentUser) return;
 
-      const enviarComoPrivado = destinoFotoPendiente === "private" || esChatPrivadoActivo();
+      // Seguridad: las fotos de vista única solo se permiten en el chat privado
+      if (chatMode !== "private") {
+        alert("Las fotos de vista única solo se pueden enviar en los chats privados.");
+        return;
+      }
+
       let peerId = peerFotoPendiente || obtenerDestinatarioPrivadoId();
-      destinoFotoPendiente = "group";
       peerFotoPendiente = "";
 
-      if (inputEl) inputEl.value = "";
-
-      if (enviarComoPrivado) {
-        if (!peerId && currentProfile?.rol !== "admin") {
-          await cargarSofiYContactos();
-          peerId = obtenerDestinatarioPrivadoId();
-        }
-        if (!peerId) {
-          alert("Selecciona primero un miembro en Chats privados 1 a 1 antes de enviar una foto privada.");
-          return;
-        }
-
-        if (typeof notifyPhotoUploading === "function") notifyPhotoUploading(true);
-        try {
-          const rawExt = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
-          const ext = rawExt || "jpg";
-          const filePath = `privados/${currentUser.id}/${Date.now()}.${ext}`;
-
-          const { error: upErr } = await sb.storage
-            .from("vista-unica")
-            .upload(filePath, file, {
-              contentType: file.type || "image/jpeg",
-              upsert: false
-            });
-
-          if (upErr) {
-            console.error("Error upload foto privada:", upErr);
-            alert("Error subiendo foto privada: " + upErr.message);
-            return;
-          }
-
-          const { data, error: insErr } = await sb
-            .from("mensajes_privados")
-            .insert({
-              remitente_id: currentUser.id,
-              destinatario_id: peerId,
-              contenido: null,
-              foto_path: filePath,
-              vista_unica: true
-            })
-            .select("*")
-            .single();
-
-          if (insErr) {
-            console.error("Error insert mensajes_privados:", insErr);
-            await sb.storage.from("vista-unica").remove([filePath]).catch(() => {});
-            alert("Error guardando foto privada: " + insErr.message);
-            return;
-          }
-
-          if (data) {
-            if (chatMode === "private" && coincideConversacionPrivada(data)) {
-              renderMensajePrivado(data);
-            }
-            if (typeof broadcastNewMessage === "function") {
-              await broadcastNewMessage(data, true).catch(() => {});
-            }
-          }
-        } catch (err) {
-          console.error("Excepción enviando foto privada:", err);
-          alert("Ocurrió un error al enviar la foto privada: " + (err?.message || err));
-        } finally {
-          if (typeof notifyPhotoUploading === "function") notifyPhotoUploading(false);
-        }
+      if (!peerId && currentProfile?.rol !== "admin") {
+        await cargarSofiYContactos();
+        peerId = obtenerDestinatarioPrivadoId();
+      }
+      if (!peerId) {
+        alert("Selecciona primero un miembro en Chats privados 1 a 1 antes de enviar una foto.");
         return;
       }
 
-      if (chatMode !== "group") {
-        alert("Envío cancelado: el modo de chat no está en Sala general.");
-        return;
-      }
-
-      if (typeof notifyPhotoUploading === "function") notifyPhotoUploading(true);
+      if (typeof notifyPhotoUploading === "function") notifyPhotoUploading(true, peerId);
       try {
         const rawExt = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
         const ext = rawExt || "jpg";
-        const filePath = `general/${currentUser.id}/${Date.now()}.${ext}`;
+        const filePath = `privados/${currentUser.id}/${Date.now()}.${ext}`;
 
         const { error: upErr } = await sb.storage
           .from("vista-unica")
@@ -943,42 +881,43 @@
           });
 
         if (upErr) {
-          console.error("Error upload foto general:", upErr);
-          alert("Error subiendo foto: " + upErr.message);
+          console.error("Error upload foto privada:", upErr);
+          alert("Error subiendo foto privada: " + upErr.message);
           return;
         }
 
-        const { data, error: pubErr } = await sb
-          .from("mensajes")
+        const { data, error: insErr } = await sb
+          .from("mensajes_privados")
           .insert({
-            autor_id: currentUser.id,
+            remitente_id: currentUser.id,
+            destinatario_id: peerId,
             contenido: null,
             foto_path: filePath,
             vista_unica: true
           })
-          .select("*, perfiles(nombre, primer_apellido, pais, ciudad)")
+          .select("*")
           .single();
 
-        if (pubErr) {
-          console.error("Error insert mensajes:", pubErr);
+        if (insErr) {
+          console.error("Error insert mensajes_privados:", insErr);
           await sb.storage.from("vista-unica").remove([filePath]).catch(() => {});
-          alert("Error enviando foto a la sala general: " + pubErr.message);
+          alert("Error guardando foto privada: " + insErr.message);
           return;
         }
 
         if (data) {
-          if (chatMode === "group") {
-            renderMensaje(data);
+          if (chatMode === "private" && coincideConversacionPrivada(data)) {
+            renderMensajePrivado(data);
           }
           if (typeof broadcastNewMessage === "function") {
-            await broadcastNewMessage(data, false).catch(() => {});
+            await broadcastNewMessage(data, true).catch(() => {});
           }
         }
       } catch (err) {
-        console.error("Excepción enviando foto general:", err);
-        alert("Ocurrió un error al enviar la foto: " + (err?.message || err));
+        console.error("Excepción enviando foto privada:", err);
+        alert("Ocurrió un error al enviar la foto privada: " + (err?.message || err));
       } finally {
-        if (typeof notifyPhotoUploading === "function") notifyPhotoUploading(false);
+        if (typeof notifyPhotoUploading === "function") notifyPhotoUploading(false, peerId);
       }
     }
 
@@ -987,7 +926,7 @@
       if (activePhotoDestroy) return;
       if (!currentUser || remitenteId === currentUser.id) return;
 
-      if (hasViewedPhoto(msgId, true)) {
+      if (hasViewedPhoto(msgId)) {
         alert("Ya viste esta foto privada de vista única.");
         return;
       }
@@ -1021,7 +960,7 @@
         overlay.classList.add("hidden");
         img.src = "";
 
-        markPhotoViewed(msgId, true);
+        markPhotoViewed(msgId);
         const btn = document.getElementById("ponce-" + msgId);
         if (btn) {
           btn.classList.add("viewed");
@@ -1044,66 +983,7 @@
       window.addEventListener("blur", cerrarVista, { once: true });
     }
 
-    async function abrirFotoUnica(ev, msgId, autorId, fotoPath) {
-      if (ev) ev.preventDefault();
-      if (activePhotoDestroy) return;
-      if (!currentUser || autorId === currentUser.id) return;
-
-      if (hasViewedPhoto(msgId, false)) {
-        alert("Ya viste esta foto de vista única.");
-        return;
-      }
-
-      let presionado = true;
-      const liberarAntes = () => { presionado = false; };
-      window.addEventListener("mouseup", liberarAntes, { once: true });
-      window.addEventListener("touchend", liberarAntes, { once: true });
-      window.addEventListener("touchcancel", liberarAntes, { once: true });
-
-      const { data, error } = await sb.storage.from("vista-unica").createSignedUrl(fotoPath, 60);
-
-      window.removeEventListener("mouseup", liberarAntes);
-      window.removeEventListener("touchend", liberarAntes);
-      window.removeEventListener("touchcancel", liberarAntes);
-
-      if (error || !data?.signedUrl) {
-        alert("Esta foto ya no está disponible.");
-        return;
-      }
-      if (!presionado) return;
-
-      const overlay = document.getElementById("viewer-overlay");
-      const img = document.getElementById("viewer-img");
-      img.src = data.signedUrl;
-      overlay.classList.remove("hidden");
-
-      const cerrarVista = () => {
-        if (!activePhotoDestroy) return;
-        activePhotoDestroy = null;
-        overlay.classList.add("hidden");
-        img.src = "";
-
-        markPhotoViewed(msgId, false);
-        const btn = document.getElementById("once-" + msgId);
-        if (btn) {
-          btn.classList.add("viewed");
-          btn.onmousedown = null;
-          btn.ontouchstart = null;
-          btn.textContent = "✓ Foto de vista única abierta";
-        }
-      };
-
-      activePhotoDestroy = cerrarVista;
-      window.addEventListener("mouseup", cerrarVista, { once: true });
-      window.addEventListener("touchend", cerrarVista, { once: true });
-      window.addEventListener("touchcancel", cerrarVista, { once: true });
-      window.addEventListener("blur", cerrarVista, { once: true });
-    }
-
-    async function borrarMensaje(id, fotoPath = "") {
-      if (fotoPath) {
-        await sb.storage.from("vista-unica").remove([fotoPath]);
-      }
+    async function borrarMensaje(id) {
       await sb.from("mensajes").delete().eq("id", id);
     }
 
@@ -1160,15 +1040,31 @@
       await sb.from("app_config").update({ video_activa: !appConfig.video_activa }).eq("id", 1);
     }
 
+    function obtenerSalaVideoPrivada(peerId) {
+      const ids = [String(currentUser.id), String(peerId)]
+        .map((id) => id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 14))
+        .sort();
+      return `priv10s_${ids[0]}_${ids[1]}`;
+    }
+
     async function iniciarVideo10s() {
       try {
+        if (chatMode !== "private") {
+          alert("Las videollamadas solo se pueden iniciar dentro del chat privado.");
+          return;
+        }
+        const peerId = obtenerDestinatarioPrivadoId();
+        if (!peerId) {
+          alert("Selecciona primero un miembro para iniciar la videollamada privada.");
+          return;
+        }
         if (sofiEnLlamada && currentProfile?.rol !== "admin") {
           actualizarAvisoSofiEnLlamada();
           alert("Sofi está en videollamada en este momento.");
           return;
         }
         if (!ZEGO_APP_ID || !ZEGO_SERVER_SECRET) {
-          alert("Falta configurar ZEGO_APP_ID y ZEGO_SERVER_SECRET en el código para abrir la cámara en vivo.");
+          alert("Falta configurar ZEGO_APP_ID y ZEGO_SERVER_SECRET en el código.");
           return;
         }
         if (!currentUser || !currentProfile) {
@@ -1178,7 +1074,7 @@
 
         const sdkListo = await esperarZegoSDK(4000);
         if (!sdkListo || !window.ZegoUIKitPrebuilt) {
-          alert("No se pudo cargar el kit de videollamada desde la red. Revisa tu conexión o bloqueadores de anuncios.");
+          alert("No se pudo cargar el kit de videollamada desde la red.");
           return;
         }
 
@@ -1194,12 +1090,16 @@
         if (currentProfile?.rol === "admin") {
           sofiEnLlamada = true;
           actualizarAvisoSofiEnLlamada();
+          if (typeof broadcastSofiCallState === "function") {
+            broadcastSofiCallState(true);
+          }
         }
 
         let restantes = appConfig.video_duracion_seg || 10;
         const timerEl = document.getElementById("video-timer");
         if (timerEl) timerEl.textContent = `Tiempo restante: ${restantes}s`;
 
+        const roomId = obtenerSalaVideoPrivada(peerId);
         const safeUserId = String(currentUser.id).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24) || "user_1";
         const safeUserName = `${currentProfile.nombre} ${currentProfile.primer_apellido}`.trim() || "Miembro";
 
@@ -1212,14 +1112,14 @@
             const kitToken = ZegoUIKitPrebuilt.generateKitTokenForTest(
               Number(ZEGO_APP_ID),
               ZEGO_SERVER_SECRET,
-              "sala_privada_10s",
+              roomId,
               safeUserId,
               safeUserName
             );
             zegoInstance = ZegoUIKitPrebuilt.create(kitToken);
             zegoInstance.joinRoom({
               container: playerEl,
-              scenario: { mode: ZegoUIKitPrebuilt.GroupCall },
+              scenario: { mode: ZegoUIKitPrebuilt.OneONoneCall },
               showPreJoinView: false,
               turnOnCameraWhenJoining: true,
               turnOnMicrophoneWhenJoining: true
@@ -1265,6 +1165,9 @@
       if (currentProfile?.rol === "admin") {
         sofiEnLlamada = false;
         actualizarAvisoSofiEnLlamada();
+        if (typeof broadcastSofiCallState === "function") {
+          broadcastSofiCallState(false);
+        }
       }
       const container = document.getElementById("zego-container");
       if (container) container.innerHTML = '<div id="zego-player" style="width:100%;height:100%;"></div>';
