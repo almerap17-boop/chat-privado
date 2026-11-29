@@ -444,10 +444,12 @@
     }
 
     function obtenerPaseConfirmadoDeUsuario(peerId) {
-      if (!peerId) return null;
-      return leerOrdenesPases().find(
-        (o) => String(o.user_id) === String(peerId) && o.status === "confirmed"
-      ) || null;
+      const target = String(peerId || "").trim();
+      if (!target) return null;
+      const lista = leerOrdenesPases()
+        .filter((o) => String(o.user_id || "").trim() === target && String(o.status || "").trim() === "confirmed")
+        .sort((a, b) => new Date(b.confirmed_at || b.created_at || 0) - new Date(a.confirmed_at || a.created_at || 0));
+      return lista[0] || null;
     }
 
     async function renderHistorialUsuario() {
@@ -1586,15 +1588,36 @@
 
     async function iniciarLlamadaPaseConfirmado() {
       if (currentProfile?.rol !== "admin") return;
-      const peerId = obtenerDestinatarioPrivadoId();
+
+      const selectEl = document.getElementById("private-peer-select");
+      const peerId = String(selectEl?.value || obtenerDestinatarioPrivadoId() || "").trim();
+      if (!peerId) {
+        alert("Selecciona primero al usuario en el chat privado.");
+        return;
+      }
+      selectedPrivatePeerId = peerId;
+
+      await sincronizarOrdenesPases();
       const pase = obtenerPaseConfirmadoDeUsuario(peerId);
-      if (!peerId || !pase) {
+      if (!pase) {
         alert("Este usuario no tiene un pase confirmado pendiente.");
         actualizarUIEmision();
         return;
       }
+
+      if (!ZEGO_APP_ID || !ZEGO_SERVER_SECRET) {
+        alert("Falta configurar ZEGO_APP_ID y ZEGO_SERVER_SECRET en el código.");
+        return;
+      }
+
+      const sdkListo = await esperarZegoSDK(10000);
+      if (!sdkListo || !window.ZegoUIKitPrebuilt) {
+        alert("No se pudo cargar el kit de videollamada desde la red.");
+        return;
+      }
+
       await marcarOrdenUsada(pase.id);
-      await lanzarLlamadaPrivadaZego(peerId, pase.seconds, `pase_${pase.plan}`);
+      await lanzarLlamadaPrivadaZego(peerId, Number(pase.seconds) || 300, `pase_${pase.plan || "5m"}`);
     }
 
     async function iniciarVideo10s() {
