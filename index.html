@@ -133,10 +133,10 @@
     <div id="typing-indicator"></div>
 
     <div class="chat-bar">
-      <button type="button" class="photo-label" title="Enviar foto de vista única" onclick="activarSelectorFotoUnica()">
+      <label class="photo-label" title="Enviar foto de vista única" onpointerdown="capturarDestinoFoto()" onclick="capturarDestinoFoto()">
         🔥 Foto 1x
-      </button>
-      <input type="file" id="foto-input" accept="image/*" class="hidden" onchange="enviarFotoUnica(event)" />
+        <input type="file" id="foto-input" accept="image/*" style="display:none;" onchange="enviarFotoUnica(event)" />
+      </label>
       <input
         type="text"
         id="msg-input"
@@ -822,28 +822,13 @@
       return chatMode === "private" || estaMarcadaPrivada;
     }
 
-    async function activarSelectorFotoUnica() {
-      if (!currentUser) return;
+    function capturarDestinoFoto() {
       if (esChatPrivadoActivo()) {
         destinoFotoPendiente = "private";
-        let peerId = obtenerDestinatarioPrivadoId();
-        if (!peerId && currentProfile?.rol !== "admin") {
-          await cargarSofiYContactos();
-          peerId = obtenerDestinatarioPrivadoId();
-        }
-        if (!peerId) {
-          alert("Selecciona primero un miembro en Chats privados 1 a 1 antes de enviar una foto privada.");
-          return;
-        }
-        peerFotoPendiente = peerId;
+        peerFotoPendiente = obtenerDestinatarioPrivadoId();
       } else {
         destinoFotoPendiente = "group";
         peerFotoPendiente = "";
-      }
-      const input = document.getElementById("foto-input");
-      if (input) {
-        input.value = "";
-        input.click();
       }
     }
 
@@ -853,17 +838,17 @@
       if (!file || !currentUser) return;
 
       const enviarComoPrivado = destinoFotoPendiente === "private" || esChatPrivadoActivo();
+      let peerId = peerFotoPendiente || obtenerDestinatarioPrivadoId();
       destinoFotoPendiente = "group";
+      peerFotoPendiente = "";
 
       if (enviarComoPrivado) {
-        let peerId = peerFotoPendiente || obtenerDestinatarioPrivadoId();
-        peerFotoPendiente = "";
         if (!peerId && currentProfile?.rol !== "admin") {
           await cargarSofiYContactos();
           peerId = obtenerDestinatarioPrivadoId();
         }
         if (!peerId) {
-          alert("Envío cancelado: no hay un destinatario privado seleccionado.");
+          alert("Selecciona primero un miembro en Chats privados 1 a 1 antes de enviar una foto privada.");
           return;
         }
 
@@ -907,7 +892,6 @@
         return;
       }
 
-      peerFotoPendiente = "";
       if (chatMode !== "group") {
         alert("Envío cancelado: el modo de chat no está en Sala general.");
         return;
