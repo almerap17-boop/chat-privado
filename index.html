@@ -442,7 +442,7 @@
       }
     }
 
-    async function cargarSofiYContactos() {
+   async function cargarSofiYContactos() {
       const { data: admins } = await sb
         .from("perfiles")
         .select("id, nombre, primer_apellido, rol")
@@ -467,6 +467,8 @@
         });
         if (!selectedPrivatePeerId && miembros?.length) {
           selectedPrivatePeerId = miembros[0].id;
+        }
+        if (selectedPrivatePeerId) {
           select.value = selectedPrivatePeerId;
         }
       } else {
