@@ -193,13 +193,19 @@
 
   <!-- MODAL SUSCRIPCIÓN / PAGO VIDEOLLAMADA 5 MIN (SOLO MIEMBROS) -->
   <div id="vip-5min-modal" class="modal hidden" style="z-index: 9998;">
-    <div class="modal-box" style="text-align:center; border: 2px solid #00a884;">
-      <h3 style="color:#34d399;">💳 Videollamada privada de 5 min</h3>
-      <p style="margin:12px 0 14px; font-size:0.95rem;">
-        La videollamada gratuita de prueba es de 10s iniciada por Sofi. Para solicitar un pase o suscripción de <strong>5 minutos</strong>, envía tu solicitud o comprobante a Sofi en el chat privado.
+    <div class="modal-box" style="text-align:left; border: 2px solid #00a884;">
+      <h3 style="color:#34d399; text-align:center;">💳 Pase privado de 5 min con Sofi</h3>
+      <p style="margin:10px 0; font-size:0.9rem; line-height:1.45;">
+        La videollamada previa de <strong>10s</strong> es para comprobar que Sofi es real. El pase de <strong>5 min</strong> se gestiona por pasarela sin exponer datos personales.
       </p>
-      <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
-        <button class="btn" onclick="solicitarPase5MinEnChat()">Solicitar en chat privado</button>
+      <div style="background:#202c33; padding:10px 12px; border-radius:10px; font-size:0.86rem; line-height:1.5; margin-bottom:14px;">
+        <div>• <strong>Imagen:</strong> no se muestra cara ni parte delantera; solo parte trasera.</div>
+        <div>• <strong>Audio:</strong> desactivado en Sofi; solo escuchar y seguir indicaciones (dinámica sumisa).</div>
+        <div>• <strong>Estilo:</strong> vestida de chica, ropa sexy/ajustada o sin ropa con juguetes, según lo pidas dentro de estos límites.</div>
+      </div>
+      <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+        <button class="btn" onclick="abrirPasarela5Min()">Ir a pasarela de pago</button>
+        <button class="btn" style="background:#0f766e;" onclick="solicitarPase5MinEnChat()">Avisar en chat privado</button>
         <button class="btn" style="background:#374151;" onclick="cerrarModal5Min()">Cerrar</button>
       </div>
     </div>
@@ -211,6 +217,9 @@
 
     const ZEGO_APP_ID = 786374037;
     const ZEGO_SERVER_SECRET = "9866e034acd7602c3d823f658d8e44ad";
+
+    // Pega aquí tu enlace de checkout / pasarela (por ejemplo Paddle) cuando lo tengas listo
+    const PADDLE_5MIN_URL = "";
 
     const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -282,6 +291,15 @@
       document.getElementById("vip-5min-modal")?.classList.add("hidden");
     }
 
+    function abrirPasarela5Min() {
+      if (currentProfile?.rol === "admin") return;
+      if (PADDLE_5MIN_URL && PADDLE_5MIN_URL.trim().length > 0) {
+        window.open(PADDLE_5MIN_URL.trim(), "_blank", "noopener,noreferrer");
+        return;
+      }
+      solicitarPase5MinEnChat();
+    }
+
     async function solicitarPase5MinEnChat() {
       cerrarModal5Min();
       if (chatMode !== "private") {
@@ -289,7 +307,7 @@
       }
       const input = document.getElementById("msg-input");
       if (input) {
-        input.value = "Hola Sofi, me interesa la suscripción / pase de videollamada de 5 min.";
+        input.value = "Hola Sofi, quiero el pase de 5 min por pasarela y acepto tus políticas (solo parte trasera, audio desactivado).";
         input.focus();
       }
     }
