@@ -186,6 +186,7 @@
     let zegoRespaldoCargado = false;
     let selfiePreviewUrl = null;
     let pendingRegisteredEmail = "";
+    let registroEnCurso = false;
 
     function mostrarModalRegistroExitoso(email) {
       pendingRegisteredEmail = email;
@@ -295,6 +296,7 @@
       }
 
       if (mode === "login") {
+        registroEnCurso = false;
         const { error } = await sb.auth.signInWithPassword({ email, password });
         if (error) errEl.textContent = "Error al entrar: " + error.message;
       } else {
@@ -318,48 +320,56 @@
           return;
         }
 
-        const { data, error } = await sb.auth.signUp({ email, password });
-        if (error) {
-          errEl.textContent = "No se pudo registrar: " + error.message;
-          return;
-        }
-        if (data.user) {
-          const ext = selfieFile.name.split(".").pop()?.toLowerCase() || "jpg";
-          const selfiePath = `${data.user.id}/selfie_${Date.now()}.${ext}`;
-
-          const { error: upErr } = await sb.storage.from("selfies-registro").upload(selfiePath, selfieFile);
-          if (upErr) {
-            errEl.textContent = "No se pudo subir la foto: " + upErr.message;
-            await sb.auth.signOut();
+        registroEnCurso = true;
+        try {
+          const { data, error } = await sb.auth.signUp({ email, password });
+          if (error) {
+            errEl.textContent = "No se pudo registrar: " + error.message;
             return;
           }
+          if (data.user) {
+            const ext = selfieFile.name.split(".").pop()?.toLowerCase() || "jpg";
+            const selfiePath = `${data.user.id}/selfie_${Date.now()}.${ext}`;
 
-          const { error: profErr } = await sb.from("perfiles").insert({
-            id: data.user.id,
-            correo: email,
-            nombre,
-            primer_apellido,
-            edad,
-            pais,
-            ciudad,
-            selfie_path: selfiePath
-          });
-          if (profErr) {
-            await sb.storage.from("selfies-registro").remove([selfiePath]);
-            errEl.textContent = profErr.message.includes("maximo")
-              ? "Lo sentimos, ya se alcanzó el límite de 100 usuarios."
-              : "Error guardando perfil: " + profErr.message;
+            const { error: upErr } = await sb.storage.from("selfies-registro").upload(selfiePath, selfieFile);
+            if (upErr) {
+              errEl.textContent = "No se pudo subir la foto: " + upErr.message;
+              await sb.auth.signOut();
+              return;
+            }
+
+            const { error: profErr } = await sb.from("perfiles").insert({
+              id: data.user.id,
+              correo: email,
+              nombre,
+              primer_apellido,
+              edad,
+              pais,
+              ciudad,
+              selfie_path: selfiePath
+            });
+            if (profErr) {
+              await sb.storage.from("selfies-registro").remove([selfiePath]);
+              errEl.textContent = profErr.message.includes("maximo")
+                ? "Lo sentimos, ya se alcanzó el límite de 100 usuarios."
+                : "Error guardando perfil: " + profErr.message;
+              await sb.auth.signOut();
+              return;
+            }
+
             await sb.auth.signOut();
-            return;
+            document.getElementById("auth-screen").classList.remove("hidden");
+            document.getElementById("app-screen").classList.add("hidden");
+            mostrarModalRegistroExitoso(email);
           }
-
-          await sb.auth.signOut();
-          mostrarModalRegistroExitoso(email);
+        } finally {
+          registroEnCurso = false;
         }
       }
     }
 
     sb.auth.onAuthStateChange(async (event, session) => {
+      if (registroEnCurso) return;
       if (session?.user) {
         if (event === "SIGNED_IN" || event === "INITIAL_SESSION") {
           await cargarSesion(session.user);
@@ -615,9 +625,11 @@
       for (const u of (usuarios || [])) {
         let selfieHtml = `<div class="admin-selfie-thumb" style="display:flex;align-items:center;justify-content:center;background:#202c33;font-size:0.7rem;">Sin foto</div>`;
         if (u.selfie_path) {
-          const { data: signed } = await sb.storage.from("selfies-registro").createSignedUrl(u.selfie_path, 120);
-          if (signed?.signedUrl) {
+          const { data: signed, error: signErr } = await sb.storage.from("selfies-registro").createSignedUrl(u.selfie_path, 120);
+          if (!signErr && signed?.signedUrl) {
             selfieHtml = `<img class="admin-selfie-thumb" src="${signed.signedUrl}" alt="Foto de ${escapeHtml(u.nombre)}" />`;
+          } else {
+            selfieHtml = `<div class="admin-selfie-thumb" style="display:flex;align-items:center;justify-content:center;background:#202c33;font-size:0.65rem;color:#f87171;">Error foto</div>`;
           }
         }
 
