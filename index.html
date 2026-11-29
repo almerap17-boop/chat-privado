@@ -70,11 +70,11 @@
         <input type="text" id="reg-ciudad" placeholder="Ej: Barranquilla" />
       </div>
       <div class="field">
-        <label>Foto selfie de rostro (obligatoria)</label>
+        <label>Foto de tu cara (obligatoria)</label>
         <input type="file" id="reg-selfie" accept="image/*" capture="user" onchange="previewSelfie(event)" />
         <div id="selfie-preview" class="selfie-preview-box hidden">
-          <img id="selfie-preview-img" class="selfie-preview-img" src="" alt="Vista previa selfie" />
-          <span style="font-size:0.8rem; color:#34d399;">Selfie lista</span>
+          <img id="selfie-preview-img" class="selfie-preview-img" src="" alt="Vista previa de tu foto" />
+          <span style="font-size:0.8rem; color:#34d399;">Foto lista</span>
         </div>
       </div>
     </div>
@@ -193,53 +193,6 @@
       box.classList.remove("hidden");
     }
 
-    async function validarRostroEnImagen(file) {
-      const bitmap = await createImageBitmap(file);
-      try {
-        if ("FaceDetector" in window) {
-          const detector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 3 });
-          const faces = await detector.detect(bitmap);
-          if (!faces || faces.length === 0) {
-            return { ok: false, reason: "No se detectó un rostro humano en la foto. Toma una selfie clara de tu cara." };
-          }
-          return { ok: true };
-        }
-
-        const canvas = document.createElement("canvas");
-        const size = 160;
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(bitmap, 0, 0, size, size);
-        const { data } = ctx.getImageData(0, 0, size, size);
-
-        let skinPixels = 0;
-        let totalSamples = 0;
-        for (let i = 0; i < data.length; i += 16) {
-          const r = data[i];
-          const g = data[i + 1];
-          const b = data[i + 2];
-          const a = data[i + 3];
-          if (a < 128) continue;
-          totalSamples++;
-          const isSkin =
-            r > 60 && g > 30 && b > 15 &&
-            r > g && r > b &&
-            Math.abs(r - g) > 12 &&
-            (r - b) > 12;
-          if (isSkin) skinPixels++;
-        }
-
-        const ratio = totalSamples ? skinPixels / totalSamples : 0;
-        if (ratio < 0.08) {
-          return { ok: false, reason: "La imagen no parece mostrar un rostro real. Intenta con una selfie bien iluminada." };
-        }
-        return { ok: true };
-      } finally {
-        if (typeof bitmap.close === "function") bitmap.close();
-      }
-    }
-
     function getViewedPhotosKey() {
       return `sofi_viewed_1x_${currentUser?.id || "anon"}`;
     }
@@ -329,17 +282,11 @@
           return;
         }
         if (!selfieFile) {
-          errEl.textContent = "Debes tomar o subir tu foto selfie para registrarte.";
+          errEl.textContent = "Debes tomar o subir una foto de tu cara para registrarte.";
           return;
         }
         if (selfieFile.size > 4 * 1024 * 1024) {
-          errEl.textContent = "La foto selfie no debe superar los 4 MB.";
-          return;
-        }
-
-        const checkFace = await validarRostroEnImagen(selfieFile);
-        if (!checkFace.ok) {
-          errEl.textContent = checkFace.reason;
+          errEl.textContent = "La foto no debe superar los 4 MB.";
           return;
         }
 
@@ -354,7 +301,7 @@
 
           const { error: upErr } = await sb.storage.from("selfies-registro").upload(selfiePath, selfieFile);
           if (upErr) {
-            errEl.textContent = "No se pudo subir la selfie: " + upErr.message;
+            errEl.textContent = "No se pudo subir la foto: " + upErr.message;
             await sb.auth.signOut();
             return;
           }
@@ -640,7 +587,7 @@
         if (u.selfie_path) {
           const { data: signed } = await sb.storage.from("selfies-registro").createSignedUrl(u.selfie_path, 120);
           if (signed?.signedUrl) {
-            selfieHtml = `<img class="admin-selfie-thumb" src="${signed.signedUrl}" alt="Selfie de ${escapeHtml(u.nombre)}" />`;
+            selfieHtml = `<img class="admin-selfie-thumb" src="${signed.signedUrl}" alt="Foto de ${escapeHtml(u.nombre)}" />`;
           }
         }
 
