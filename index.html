@@ -828,7 +828,7 @@
           peerId = obtenerDestinatarioPrivadoId();
         }
         if (!peerId) {
-          alert("No se pudo identificar el destino del chat privado para enviar la foto.");
+          alert("Selecciona o abre primero el chat privado 1 a 1 antes de enviar una foto privada.");
           return;
         }
       }
@@ -836,7 +836,7 @@
       notifyPhotoUploading(true);
       try {
         const ext = file.name.split(".").pop() || "jpg";
-        const carpeta = esModoPrivado ? `privados/${currentUser.id}` : `${currentUser.id}`;
+        const carpeta = esModoPrivado ? `privados/${currentUser.id}` : `general/${currentUser.id}`;
         const filePath = `${carpeta}/${Date.now()}.${ext}`;
 
         const { error: upErr } = await sb.storage.from("vista-unica").upload(filePath, file);
@@ -858,6 +858,7 @@
             .single();
 
           if (insErr) {
+            await sb.storage.from("vista-unica").remove([filePath]);
             alert("Error guardando foto privada: " + insErr.message);
             return;
           }
@@ -870,7 +871,7 @@
           return;
         }
 
-        const { data } = await sb
+        const { data, error: pubErr } = await sb
           .from("mensajes")
           .insert({
             autor_id: currentUser.id,
@@ -879,6 +880,12 @@
           })
           .select("*, perfiles(nombre, primer_apellido, pais, ciudad)")
           .single();
+
+        if (pubErr) {
+          await sb.storage.from("vista-unica").remove([filePath]);
+          alert("Error enviando foto a la sala general: " + pubErr.message);
+          return;
+        }
 
         if (data) {
           if (chatMode === "group") {
@@ -889,6 +896,68 @@
       } finally {
         notifyPhotoUploading(false);
       }
+    }
+
+    async function abrirFotoPrivadaUnica(ev, msgId, remitenteId, fotoPath) {
+      if (ev) ev.preventDefault();
+      if (activePhotoDestroy) return;
+      if (!currentUser || remitenteId === currentUser.id) return;
+
+      if (hasViewedPhoto(msgId, true)) {
+        alert("Ya viste esta foto privada de vista única.");
+        return;
+      }
+
+      let presionado = true;
+      const liberarAntes = () => { presionado = false; };
+      window.addEventListener("mouseup", liberarAntes, { once: true });
+      window.addEventListener("touchend", liberarAntes, { once: true });
+      window.addEventListener("touchcancel", liberarAntes, { once: true });
+
+      const { data, error } = await sb.storage.from("vista-unica").createSignedUrl(fotoPath, 60);
+
+      window.removeEventListener("mouseup", liberarAntes);
+      window.removeEventListener("touchend", liberarAntes);
+      window.removeEventListener("touchcancel", liberarAntes);
+
+      if (error || !data?.signedUrl) {
+        alert("Esta foto privada ya no está disponible.");
+        return;
+      }
+      if (!presionado) return;
+
+      const overlay = document.getElementById("viewer-overlay");
+      const img = document.getElementById("viewer-img");
+      img.src = data.signedUrl;
+      overlay.classList.remove("hidden");
+
+      const cerrarVista = async () => {
+        if (!activePhotoDestroy) return;
+        activePhotoDestroy = null;
+        overlay.classList.add("hidden");
+        img.src = "";
+
+        markPhotoViewed(msgId, true);
+        const btn = document.getElementById("ponce-" + msgId);
+        if (btn) {
+          btn.classList.add("viewed");
+          btn.onmousedown = null;
+          btn.ontouchstart = null;
+          btn.textContent = "✓ Foto privada 1x abierta";
+        }
+
+        if (fotoPath) {
+          try {
+            await sb.storage.from("vista-unica").remove([fotoPath]);
+          } catch (e) {}
+        }
+      };
+
+      activePhotoDestroy = cerrarVista;
+      window.addEventListener("mouseup", cerrarVista, { once: true });
+      window.addEventListener("touchend", cerrarVista, { once: true });
+      window.addEventListener("touchcancel", cerrarVista, { once: true });
+      window.addEventListener("blur", cerrarVista, { once: true });
     }
 
     async function abrirFotoPrivadaUnica(ev, msgId, remitenteId, fotoPath) {
