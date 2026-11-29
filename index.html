@@ -6,7 +6,6 @@
   <title>EL CHAT DE SOFI</title>
   <link rel="stylesheet" href="styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script id="zego-sdk-script" src="https://unpkg.com/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js" onerror="cargarZegoRespaldo()"></script>
   <script src="realtime.js"></script>
 </head>
 <body>
@@ -210,7 +209,7 @@
     let callRingInterval = null;
     let zegoInstance = null;
     let isLoadingSession = false;
-    let zegoRespaldoCargado = false;
+    let zegoIntentosRespaldo = 0;
     let selfiePreviewUrl = null;
     let pendingRegisteredEmail = "";
     let registroEnCurso = false;
@@ -315,15 +314,12 @@
       } catch (e) {}
     }
 
-    let zegoIntentosRespaldo = 0;
-    let zegoIntentosRespaldo = 0;
-
     function cargarZegoRespaldo() {
-      if (window.ZegoUIKitPrebuilt) return;
+      if (!document.body || window.ZegoUIKitPrebuilt) return;
       const urls = [
+        "https://unpkg.com/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js",
         "https://cdn.jsdelivr.net/npm/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js",
-        "https://unpkg.com/@zegocloud/zego-uikit-prebuilt@2.15.0/zego-uikit-prebuilt.js",
-        "https://cdn.jsdelivr.net/npm/@zegocloud/zego-uikit-prebuilt@2.15.0/zego-uikit-prebuilt.js"
+        "https://unpkg.com/@zegocloud/zego-uikit-prebuilt@2.15.0/zego-uikit-prebuilt.js"
       ];
       if (zegoIntentosRespaldo >= urls.length) return;
       const nextUrl = urls[zegoIntentosRespaldo++];
@@ -333,7 +329,7 @@
       s.onerror = () => {
         if (!window.ZegoUIKitPrebuilt) cargarZegoRespaldo();
       };
-      document.head.appendChild(s);
+      document.body.appendChild(s);
     }
 
     function esperarZegoSDK(maxMs = 10000) {
@@ -1209,7 +1205,7 @@
           return;
         }
 
-        const sdkListo = await esperarZegoSDK(4000);
+        const sdkListo = await esperarZegoSDK(10000);
         if (!sdkListo || !window.ZegoUIKitPrebuilt) {
           alert("No se pudo cargar el kit de videollamada desde la red.");
           return;
