@@ -434,7 +434,7 @@
       }
     });
 
-    async function cargarSesion(user) {
+  async function cargarSesion(user) {
       if (isLoadingSession) return;
       isLoadingSession = true;
       try {
@@ -462,8 +462,8 @@
         }
 
         const { savedMode, savedPeer } = leerPantallaGuardada(user.id);
-        selectedPrivatePeerId = savedPeer || "";
         chatMode = savedMode;
+        selectedPrivatePeerId = savedPeer || "";
 
         await cargarSofiYContactos();
         await cargarConfig();
@@ -481,7 +481,7 @@
       }
     }
 
-    async function cargarSofiYContactos() {
+   async function cargarSofiYContactos() {
       const { data: admins } = await sb
         .from("perfiles")
         .select("id, nombre, primer_apellido, rol")
@@ -498,14 +498,18 @@
           .order("nombre", { ascending: true });
 
         select.innerHTML = '<option value="">Selecciona un miembro...</option>';
-        (miembros || []).forEach((m) => {
+        const lista = miembros || [];
+        lista.forEach((m) => {
           const opt = document.createElement("option");
           opt.value = m.id;
           opt.textContent = `${m.nombre} ${m.primer_apellido}`;
           select.appendChild(opt);
         });
-        if (!selectedPrivatePeerId && miembros?.length) {
-          selectedPrivatePeerId = miembros[0].id;
+
+        const existeGuardado = selectedPrivatePeerId && lista.some((m) => m.id === selectedPrivatePeerId);
+        if (!existeGuardado && lista.length) {
+          selectedPrivatePeerId = lista[0].id;
+          guardarPantallaActual(currentUser.id);
         }
         if (selectedPrivatePeerId) {
           select.value = selectedPrivatePeerId;
