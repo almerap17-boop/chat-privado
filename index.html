@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="realtime.js"></script>
+  <script src="https://unpkg.com/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js" crossorigin="anonymous"></script>
 </head>
 <body>
 
@@ -684,24 +685,31 @@
     }
 
     function cargarZegoRespaldo() {
-      if (!document.body || window.ZegoUIKitPrebuilt) return;
+      if (window.ZegoUIKitPrebuilt) return;
+      const target = document.head || document.body;
+      if (!target) return;
       const urls = [
-        "https://unpkg.com/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js",
         "https://cdn.jsdelivr.net/npm/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js",
-        "https://unpkg.com/@zegocloud/zego-uikit-prebuilt@2.15.0/zego-uikit-prebuilt.js"
+        "https://unpkg.com/@zegocloud/zego-uikit-prebuilt@2.15.0/zego-uikit-prebuilt.js",
+        "https://cdn.jsdelivr.net/npm/@zegocloud/zego-uikit-prebuilt@2.15.0/zego-uikit-prebuilt.js",
+        "https://unpkg.com/@zegocloud/zego-uikit-prebuilt@2.13.0/zego-uikit-prebuilt.js"
       ];
-      if (zegoIntentosRespaldo >= urls.length) return;
-      const nextUrl = urls[zegoIntentosRespaldo++];
+      const idx = zegoIntentosRespaldo % urls.length;
+      zegoIntentosRespaldo++;
+      const nextUrl = urls[idx];
       const s = document.createElement("script");
       s.src = nextUrl;
       s.async = true;
+      s.crossOrigin = "anonymous";
       s.onerror = () => {
-        if (!window.ZegoUIKitPrebuilt) cargarZegoRespaldo();
+        if (!window.ZegoUIKitPrebuilt && zegoIntentosRespaldo < urls.length * 2) {
+          cargarZegoRespaldo();
+        }
       };
-      document.body.appendChild(s);
+      target.appendChild(s);
     }
 
-    function esperarZegoSDK(maxMs = 10000) {
+    function esperarZegoSDK(maxMs = 15000) {
       return new Promise((resolve) => {
         if (window.ZegoUIKitPrebuilt) return resolve(true);
         cargarZegoRespaldo();
@@ -713,7 +721,7 @@
             resolve(true);
             return;
           }
-          if (Date.now() - ultimoReintento >= 2500) {
+          if (Date.now() - ultimoReintento >= 3000) {
             ultimoReintento = Date.now();
             cargarZegoRespaldo();
           }
@@ -1608,14 +1616,14 @@
         return;
       }
 
-      const sdkListo = await esperarZegoSDK(10000);
+      const sdkListo = await esperarZegoSDK(15000);
       if (!sdkListo || !window.ZegoUIKitPrebuilt) {
-        alert("No se pudo cargar el kit de videollamada desde la red.");
+        alert("No se pudo cargar el kit de videollamada desde la red. Revisa que tu navegador o bloqueador de anuncios (AdBlock/Brave) no esté bloqueando unpkg.com o jsdelivr.net y recarga con Ctrl+F5.");
         return;
       }
 
-      await marcarOrdenUsada(pase.id);
       await lanzarLlamadaPrivadaZego(peerId, Number(pase.seconds) || 300, `pase_${pase.plan || "5m"}`);
+      await marcarOrdenUsada(pase.id);
     }
 
     async function iniciarVideo10s() {
