@@ -109,6 +109,8 @@
       </div>
       <div class="header-actions">
         <button id="btn-video" class="icon-btn hidden" onclick="iniciarVideo10s()">📹 Video 10s</button>
+        <button id="btn-paid-call" class="icon-btn hidden" onclick="iniciarLlamadaPaseConfirmado()">📹 Llamar pase</button>
+        <button id="btn-sofi-pagos" class="icon-btn hidden" onclick="abrirGestorPagosSofi()">💵 Pagos</button>
         <button id="btn-sofi-info" class="icon-btn hidden" onclick="abrirPerfilSofi()">👤 Sofi</button>
         <button id="btn-5min" class="icon-btn hidden" onclick="abrirOpcion5Min()">💳 Pases</button>
         <button id="btn-admin" class="icon-btn hidden" onclick="abrirAdmin()">⚙️ Admin</button>
@@ -169,7 +171,19 @@
     </div>
   </div>
 
-  <!-- MODAL VIDEOLLAMADA PRIVADA 10 SEGUNDOS -->
+  <!-- MODAL GESTOR DE PAGOS PARA SOFI -->
+  <div id="sofi-payments-modal" class="modal hidden" style="z-index: 9998;">
+    <div class="modal-box" style="text-align:left; border: 2px solid #00a884;">
+      <h3 style="color:#34d399; text-align:center;">💵 Verificación de pagos y pases</h3>
+      <p style="margin:8px 0 12px; font-size:0.86rem; color:#cbd5e1;">
+        Revisa tu pasarela o registro de cobro y confirma el pago del usuario para habilitar su llamada de 5 o 10 min.
+      </p>
+      <div id="sofi-payments-list" style="max-height:320px; overflow-y:auto;"></div>
+      <button class="btn" style="background:#374151; margin-top:14px;" onclick="cerrarGestorPagosSofi()">Cerrar</button>
+    </div>
+  </div>
+
+  <!-- MODAL VIDEOLLAMADA PRIVADA (10s O PASE 5m / 10m) -->
   <div id="video-modal" class="modal hidden">
     <div id="video-box">
       <div id="video-timer">Tiempo restante: 10s</div>
@@ -206,23 +220,28 @@
     </div>
   </div>
 
-  <!-- MODAL PASES 5 MIN / 10 MIN (SOLO MIEMBROS) -->
+  <!-- MODAL PASES 5 MIN / 10 MIN E HISTORIAL (SOLO MIEMBROS) -->
   <div id="vip-5min-modal" class="modal hidden" style="z-index: 9998;">
     <div class="modal-box" style="text-align:left; border: 2px solid #00a884;">
-      <h3 style="color:#34d399; text-align:center;">💳 Pases privados con Sofi</h3>
-      <p id="pass-trust-note" style="margin:10px 0; font-size:0.88rem; line-height:1.45;">
-        Previa real de 10s. Trato directo, serio y seguro: sin robos ni juegos, dando y dando.
+      <h3 style="color:#34d399; text-align:center;">💳 Pases privados con Sofi (USD)</h3>
+      <p style="margin:10px 0; font-size:0.88rem; line-height:1.45;">
+        Previa real de 10s. Trato directo, serio y seguro: sin robos ni juegos, dando y dando. Al terminar el tiempo, la llamada se corta automáticamente.
       </p>
-      <div id="pass-prices-box" style="background:#202c33; padding:11px 13px; border-radius:10px; font-size:0.87rem; line-height:1.55; margin-bottom:12px;"></div>
-      <div style="background:#162127; padding:10px 12px; border-radius:10px; font-size:0.83rem; line-height:1.45; margin-bottom:14px; color:#cbd5e1;">
+      <div style="background:#202c33; padding:11px 13px; border-radius:10px; font-size:0.87rem; line-height:1.55; margin-bottom:12px;">
+        <div>• <strong>Pase 5 min:</strong> <span style="color:#34d399;font-weight:700;">20 USD</span></div>
+        <div>• <strong>Pase 10 min:</strong> <span style="color:#34d399;font-weight:700;">35 USD</span></div>
+      </div>
+      <div style="background:#162127; padding:10px 12px; border-radius:10px; font-size:0.83rem; line-height:1.45; margin-bottom:12px; color:#cbd5e1;">
         <strong>Normas para el usuario:</strong> solo parte trasera (sin cara ni frente), audio de Sofi desactivado para seguir indicaciones, sin exigir fuera de lo acordado.
       </div>
-      <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
-        <button class="btn" onclick="abrirPasarela('5m')">Pagar pase 5 min</button>
-        <button class="btn" style="background:#0284c7;" onclick="abrirPasarela('10m')">Pagar pase 10 min</button>
-        <button class="btn" style="background:#0f766e;" onclick="solicitarPaseEnChat()">Avisar en chat</button>
-        <button class="btn" style="background:#374151;" onclick="cerrarModal5Min()">Cerrar</button>
+      <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-bottom:12px;">
+        <button class="btn" onclick="registrarSolicitudYPasarela('5m')">Pagar 5 min (20 USD)</button>
+        <button class="btn" style="background:#0284c7;" onclick="registrarSolicitudYPasarela('10m')">Pagar 10 min (35 USD)</button>
+        <button class="btn" style="background:#0f766e;" onclick="solicitarPaseEnChat('5m')">Avisar en chat</button>
       </div>
+      <h4 style="margin:8px 0 6px; font-size:0.9rem; color:#34d399;">📜 Tu historial de transacciones con Sofi</h4>
+      <div id="user-tx-history" style="max-height:150px; overflow-y:auto; background:#111b21; padding:8px; border-radius:8px; font-size:0.82rem;"></div>
+      <button class="btn" style="background:#374151; margin-top:12px;" onclick="cerrarModal5Min()">Cerrar</button>
     </div>
   </div>
 
@@ -237,11 +256,9 @@
     const PADDLE_5MIN_URL = "";
     const PADDLE_10MIN_URL = "";
 
-    const PRECIOS_PASES = {
-      std5: 20,
-      std10: 35,
-      col5: 15,
-      col10: 27
+    const PLANES_USD = {
+      "5m": { label: "5 min", seconds: 300, usd: 20 },
+      "10m": { label: "10 min", seconds: 600, usd: 35 }
     };
 
     const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -272,10 +289,148 @@
     let pendingPrivateCall = null;
     let activePrivateRoomId = "";
     let activePrivatePeerId = "";
+    let activePassOrderId = "";
     let rejectedRoomId = "";
 
-    function esUsuarioColombia() {
-      return String(currentProfile?.pais || "").trim().toLowerCase() === "colombia";
+    const PASS_ORDERS_KEY = "sofi_pass_orders_v1";
+
+    function formatearReloj(seg) {
+      const total = Math.max(0, Number(seg) || 0);
+      const min = Math.floor(total / 60);
+      const rem = total % 60;
+      if (min > 0) {
+        return `${String(min).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+      }
+      return `${rem}s`;
+    }
+
+    function leerOrdenesPases() {
+      try {
+        const list = JSON.parse(localStorage.getItem(PASS_ORDERS_KEY) || "[]");
+        return Array.isArray(list) ? list : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function guardarOrdenesPases(list) {
+      try {
+        localStorage.setItem(PASS_ORDERS_KEY, JSON.stringify(list));
+      } catch (e) {}
+    }
+
+    function crearOrdenPase(userId, userName, planKey) {
+      const plan = PLANES_USD[planKey] || PLANES_USD["5m"];
+      const orders = leerOrdenesPases();
+      const nueva = {
+        id: "ord_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+        user_id: String(userId),
+        user_name: userName || "Miembro",
+        plan: planKey,
+        plan_label: plan.label,
+        seconds: plan.seconds,
+        usd: plan.usd,
+        status: "pending", // pending | confirmed | used
+        created_at: new Date().toISOString()
+      };
+      orders.unshift(nueva);
+      guardarOrdenesPases(orders);
+      return nueva;
+    }
+
+    function confirmarOrdenPase(orderId) {
+      if (currentProfile?.rol !== "admin") return;
+      const orders = leerOrdenesPases().map((o) =>
+        o.id === orderId ? { ...o, status: "confirmed", confirmed_at: new Date().toISOString() } : o
+      );
+      guardarOrdenesPases(orders);
+      abrirGestorPagosSofi();
+      actualizarUIEmision();
+    }
+
+    function marcarOrdenUsada(orderId) {
+      if (!orderId) return;
+      const orders = leerOrdenesPases().map((o) =>
+        o.id === orderId ? { ...o, status: "used", used_at: new Date().toISOString() } : o
+      );
+      guardarOrdenesPases(orders);
+      actualizarUIEmision();
+    }
+
+    function obtenerPaseConfirmadoDeUsuario(peerId) {
+      if (!peerId) return null;
+      return leerOrdenesPases().find(
+        (o) => String(o.user_id) === String(peerId) && o.status === "confirmed"
+      ) || null;
+    }
+
+    function renderHistorialUsuario() {
+      const box = document.getElementById("user-tx-history");
+      if (!box || !currentUser?.id) return;
+      const mias = leerOrdenesPases().filter((o) => String(o.user_id) === String(currentUser.id));
+      if (!mias.length) {
+        box.innerHTML = '<div style="color:#94a3b8;padding:6px;">Aún no tienes transacciones registradas con Sofi.</div>';
+        return;
+      }
+      box.innerHTML = mias.map((o) => {
+        const estadoTexto =
+          o.status === "confirmed"
+            ? '<span style="color:#34d399;font-weight:700;">Confirmado (listo)</span>'
+            : o.status === "used"
+            ? '<span style="color:#94a3b8;">Completado / Usado</span>'
+            : '<span style="color:#fbbf24;">Pendiente de verificación</span>';
+        const fecha = new Date(o.created_at).toLocaleString([], { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+        return `<div style="padding:6px 4px;border-bottom:1px solid #202c33;">
+          <div><strong>Pase ${o.plan_label}</strong> (${o.usd} USD) — ${estadoTexto}</div>
+          <div style="color:#94a3b8;font-size:0.76rem;">${fecha}</div>
+        </div>`;
+      }).join("");
+    }
+
+    function abrirGestorPagosSofi() {
+      if (currentProfile?.rol !== "admin") return;
+      const modal = document.getElementById("sofi-payments-modal");
+      const listEl = document.getElementById("sofi-payments-list");
+      if (!modal || !listEl) return;
+
+      const orders = leerOrdenesPases();
+      if (!orders.length) {
+        listEl.innerHTML = '<div style="color:#94a3b8;padding:12px;font-size:0.86rem;">No hay solicitudes de pases registradas todavía.</div>';
+      } else {
+        listEl.innerHTML = orders.map((o) => {
+          const badge =
+            o.status === "confirmed"
+              ? '<span style="color:#34d399;font-weight:700;">✓ Confirmado</span>'
+              : o.status === "used"
+              ? '<span style="color:#94a3b8;">Usado</span>'
+              : '<span style="color:#fbbf24;font-weight:700;">Pendiente</span>';
+          const btnConfirm = o.status === "pending"
+            ? `<button class="btn" style="padding:6px 10px;font-size:0.8rem;margin-top:6px;" onclick="confirmarOrdenPase('${o.id}')">Confirmar pago</button>`
+            : "";
+          const btnSelectPeer = o.status === "confirmed"
+            ? `<button class="btn" style="padding:6px 10px;font-size:0.8rem;margin-top:6px;background:#0284c7;" onclick="irAChatYLlamarPase('${o.user_id}')">Ir al chat del usuario</button>`
+            : "";
+          return `<div style="background:#202c33;padding:10px;border-radius:10px;margin-bottom:8px;font-size:0.84rem;">
+            <div><strong>${escapeHtml(o.user_name)}</strong> — Pase ${o.plan_label} (${o.usd} USD) • ${badge}</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">${btnConfirm}${btnSelectPeer}</div>
+          </div>`;
+        }).join("");
+      }
+      modal.classList.remove("hidden");
+    }
+
+    function cerrarGestorPagosSofi() {
+      document.getElementById("sofi-payments-modal")?.classList.add("hidden");
+    }
+
+    async function irAChatYLlamarPase(userId) {
+      cerrarGestorPagosSofi();
+      if (chatMode !== "private") {
+        await cambiarModoChat("private");
+      }
+      const sel = document.getElementById("private-peer-select");
+      if (sel) sel.value = String(userId);
+      await seleccionarUsuarioPrivado(String(userId));
     }
 
     function abrirPerfilSofi() {
@@ -318,36 +473,9 @@
       } catch (e) {}
     }
 
-    function renderPreciosPases() {
-      const esCol = esUsuarioColombia();
-      const p5 = esCol ? PRECIOS_PASES.col5 : PRECIOS_PASES.std5;
-      const p10 = esCol ? PRECIOS_PASES.col10 : PRECIOS_PASES.std10;
-
-      const trustEl = document.getElementById("pass-trust-note");
-      const boxEl = document.getElementById("pass-prices-box");
-
-      if (trustEl) {
-        trustEl.textContent = esCol
-          ? "🇨🇴 Descuento exclusivo Colombia activo: trato serio, directo y garantizado (sin robos ni juegos, dando y dando)."
-          : "Previa real de 10s. Trato serio, directo y garantizado: sin robos ni juegos, dando y dando.";
-      }
-
-      if (boxEl) {
-        boxEl.innerHTML = esCol
-          ? `
-            <div>• <strong>Pase 5 min:</strong> <span style="color:#34d399;font-weight:700;">${p5} USD</span> <s style="color:#94a3b8;">${PRECIOS_PASES.std5} USD</s></div>
-            <div>• <strong>Pase 10 min:</strong> <span style="color:#34d399;font-weight:700;">${p10} USD</span> <s style="color:#94a3b8;">${PRECIOS_PASES.std10} USD</s></div>
-          `
-          : `
-            <div>• <strong>Pase 5 min:</strong> <span style="color:#34d399;font-weight:700;">${p5} USD</span></div>
-            <div>• <strong>Pase 10 min:</strong> <span style="color:#34d399;font-weight:700;">${p10} USD</span></div>
-          `;
-      }
-    }
-
     function abrirOpcion5Min() {
       if (currentProfile?.rol === "admin") return;
-      renderPreciosPases();
+      renderHistorialUsuario();
       document.getElementById("vip-5min-modal")?.classList.remove("hidden");
     }
 
@@ -355,29 +483,29 @@
       document.getElementById("vip-5min-modal")?.classList.add("hidden");
     }
 
-    function abrirPasarela(plan = "5m") {
-      if (currentProfile?.rol === "admin") return;
-      const url = plan === "10m" ? PADDLE_10MIN_URL : PADDLE_5MIN_URL;
+    async function registrarSolicitudYPasarela(planKey = "5m") {
+      if (currentProfile?.rol === "admin" || !currentUser) return;
+      const nombreCompleto = `${currentProfile.nombre || ""} ${currentProfile.primer_apellido || ""}`.trim() || "Miembro";
+      crearOrdenPase(currentUser.id, nombreCompleto, planKey);
+      renderHistorialUsuario();
+
+      const url = planKey === "10m" ? PADDLE_10MIN_URL : PADDLE_5MIN_URL;
       if (url && url.trim().length > 0) {
         window.open(url.trim(), "_blank", "noopener,noreferrer");
-        return;
+      } else {
+        await solicitarPaseEnChat(planKey);
       }
-      solicitarPaseEnChat(plan);
     }
 
-    async function solicitarPaseEnChat(plan = "5m") {
+    async function solicitarPaseEnChat(planKey = "5m") {
       cerrarModal5Min();
       if (chatMode !== "private") {
         await cambiarModoChat("private");
       }
-      const esCol = esUsuarioColombia();
-      const textoPlan = plan === "10m"
-        ? `pase de 10 min (${esCol ? PRECIOS_PASES.col10 : PRECIOS_PASES.std10} USD)`
-        : `pase de 5 min (${esCol ? PRECIOS_PASES.col5 : PRECIOS_PASES.std5} USD)`;
-
+      const plan = PLANES_USD[planKey] || PLANES_USD["5m"];
       const input = document.getElementById("msg-input");
       if (input) {
-        input.value = `Hola Sofi, quiero el ${textoPlan} y acepto las normas (solo parte trasera, audio desactivado).`;
+        input.value = `Hola Sofi, quiero el pase de ${plan.label} (${plan.usd} USD) y acepto las normas (solo parte trasera, audio desactivado).`;
         input.focus();
       }
     }
@@ -883,6 +1011,8 @@
 
     function actualizarUIEmision() {
       const btnVid = document.getElementById("btn-video");
+      const btnPaidCall = document.getElementById("btn-paid-call");
+      const btnSofiPagos = document.getElementById("btn-sofi-pagos");
       const btn5Min = document.getElementById("btn-5min");
       const btnSofiInfo = document.getElementById("btn-sofi-info");
       const esAdmin = currentProfile?.rol === "admin";
@@ -890,11 +1020,18 @@
       const peerId = obtenerDestinatarioPrivadoId();
       const tieneDestinoPrivado = Boolean(peerId);
 
-      if (btn5Min) {
-        btn5Min.classList.toggle("hidden", esAdmin);
-      }
-      if (btnSofiInfo) {
-        btnSofiInfo.classList.toggle("hidden", esAdmin);
+      if (btn5Min) btn5Min.classList.toggle("hidden", esAdmin);
+      if (btnSofiInfo) btnSofiInfo.classList.toggle("hidden", esAdmin);
+      if (btnSofiPagos) btnSofiPagos.classList.toggle("hidden", !esAdmin);
+
+      if (btnPaidCall) {
+        const paseActivo = esAdmin && esPrivado && tieneDestinoPrivado ? obtenerPaseConfirmadoDeUsuario(peerId) : null;
+        if (paseActivo && !sofiEnLlamada) {
+          btnPaidCall.classList.remove("hidden");
+          btnPaidCall.textContent = `📹 Llamar ${paseActivo.plan_label}`;
+        } else {
+          btnPaidCall.classList.add("hidden");
+        }
       }
 
       if (btnVid) {
@@ -1246,11 +1383,11 @@
       await sb.from("app_config").update({ video_activa: !appConfig.video_activa }).eq("id", 1);
     }
 
-    function obtenerSalaVideoPrivada(peerId) {
+    function obtenerSalaVideoPrivada(peerId, prefix = "priv10s") {
       const ids = [String(currentUser.id), String(peerId)]
         .map((id) => id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 14))
         .sort();
-      return `priv10s_${ids[0]}_${ids[1]}`;
+      return `${prefix}_${ids[0]}_${ids[1]}`;
     }
 
     function manejarInvitacionLlamadaPrivada(payload) {
@@ -1273,7 +1410,7 @@
       pendingPrivateCall = payload;
       actualizarAvisoSofiEnLlamada();
       const segs = Number(payload.remaining_sec) || 10;
-      textEl.textContent = `${payload.from_name || "Sofi"} te está llamando a una videollamada privada (${segs}s).`;
+      textEl.textContent = `${payload.from_name || "Sofi"} te está llamando a una videollamada privada (${formatearReloj(segs)}).`;
       modal.classList.remove("hidden");
     }
 
@@ -1311,7 +1448,7 @@
 
       let restantes = Math.max(1, Number(callData.remaining_sec) || appConfig.video_duracion_seg || 10);
       const timerEl = document.getElementById("video-timer");
-      if (timerEl) timerEl.textContent = `Tiempo restante: ${restantes}s`;
+      if (timerEl) timerEl.textContent = `Tiempo restante: ${formatearReloj(restantes)}`;
 
       const safeUserId = String(currentUser.id).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24) || "user_1";
       const safeUserName = `${currentProfile.nombre} ${currentProfile.primer_apellido}`.trim() || "Miembro";
@@ -1340,7 +1477,7 @@
           videoInterval = setInterval(() => {
             restantes--;
             const tEl = document.getElementById("video-timer");
-            if (tEl) tEl.textContent = `Tiempo restante: ${Math.max(restantes, 0)}s`;
+            if (tEl) tEl.textContent = `Tiempo restante: ${formatearReloj(Math.max(restantes, 0))}`;
             if (restantes <= 0) finalizarVideo();
           }, 1000);
         } catch (err) {
@@ -1348,6 +1485,19 @@
           finalizarVideo();
         }
       }, 200);
+    }
+
+    async function iniciarLlamadaPaseConfirmado() {
+      if (currentProfile?.rol !== "admin") return;
+      const peerId = obtenerDestinatarioPrivadoId();
+      const pase = obtenerPaseConfirmadoDeUsuario(peerId);
+      if (!peerId || !pase) {
+        alert("Este usuario no tiene un pase confirmado pendiente.");
+        actualizarUIEmision();
+        return;
+      }
+      marcarOrdenUsada(pase.id);
+      await lanzarLlamadaPrivadaZego(peerId, pase.seconds, `pase_${pase.plan}`);
     }
 
     async function iniciarVideo10s() {
@@ -1375,102 +1525,106 @@
           actualizarUIEmision();
           return;
         }
-        if (!ZEGO_APP_ID || !ZEGO_SERVER_SECRET) {
-          alert("Falta configurar ZEGO_APP_ID y ZEGO_SERVER_SECRET en el código.");
-          return;
-        }
-        if (!currentUser || !currentProfile) {
-          alert("Espera a que cargue tu sesión antes de iniciar la videollamada.");
-          return;
-        }
-
-        const sdkListo = await esperarZegoSDK(10000);
-        if (!sdkListo || !window.ZegoUIKitPrebuilt) {
-          alert("No se pudo cargar el kit de videollamada desde la red.");
-          return;
-        }
-
         marcarUsuarioYaLlamado(peerId);
-        finalizarVideo(true);
-
-        const modal = document.getElementById("video-modal");
-        const container = document.getElementById("zego-container");
-        if (!modal || !container) return;
-
-        modal.classList.remove("hidden");
-        container.innerHTML = '<div id="zego-player" style="width:100%;height:100%;"></div>';
-
-        const roomId = obtenerSalaVideoPrivada(peerId);
-        activePrivateRoomId = roomId;
-        activePrivatePeerId = peerId;
-
-        let restantes = appConfig.video_duracion_seg || 10;
-        const timerEl = document.getElementById("video-timer");
-        if (timerEl) timerEl.textContent = `Tiempo restante: ${restantes}s`;
-
-        sofiEnLlamada = true;
-        sofiCallTargetId = String(peerId);
-        actualizarAvisoSofiEnLlamada();
-        actualizarUIEmision();
-
-        if (typeof broadcastSofiCallState === "function") {
-          broadcastSofiCallState(true, peerId);
-        }
-        if (typeof broadcastPrivateCallInvite === "function") {
-          broadcastPrivateCallInvite(peerId, roomId, "ringing", restantes);
-        }
-
-        callRingInterval = setInterval(() => {
-          if (!activePrivatePeerId || restantes <= 0) return;
-          if (typeof broadcastPrivateCallInvite === "function") {
-            broadcastPrivateCallInvite(activePrivatePeerId, activePrivateRoomId, "ringing", restantes);
-          }
-          if (typeof broadcastSofiCallState === "function") {
-            broadcastSofiCallState(true, activePrivatePeerId);
-          }
-        }, 1500);
-
-        const safeUserId = String(currentUser.id).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24) || "user_1";
-        const safeUserName = `${currentProfile.nombre} ${currentProfile.primer_apellido}`.trim() || "Sofi";
-
-        videoStartTimeout = setTimeout(() => {
-          try {
-            const playerEl = document.getElementById("zego-player");
-            const modalNow = document.getElementById("video-modal");
-            if (!playerEl || !modalNow || modalNow.classList.contains("hidden")) return;
-
-            const kitToken = ZegoUIKitPrebuilt.generateKitTokenForTest(
-              Number(ZEGO_APP_ID),
-              ZEGO_SERVER_SECRET,
-              roomId,
-              safeUserId,
-              safeUserName
-            );
-            zegoInstance = ZegoUIKitPrebuilt.create(kitToken);
-            zegoInstance.joinRoom({
-              container: playerEl,
-              scenario: { mode: ZegoUIKitPrebuilt.OneONoneCall },
-              showPreJoinView: false,
-              turnOnCameraWhenJoining: true,
-              turnOnMicrophoneWhenJoining: true
-            });
-
-            videoInterval = setInterval(() => {
-              restantes--;
-              const tEl = document.getElementById("video-timer");
-              if (tEl) tEl.textContent = `Tiempo restante: ${Math.max(restantes, 0)}s`;
-              if (restantes <= 0) finalizarVideo();
-            }, 1000);
-          } catch (err) {
-            console.error("Error iniciando ZegoCloud:", err);
-            alert("No se pudo iniciar la videollamada: " + (err?.message || err));
-            finalizarVideo();
-          }
-        }, 200);
+        await lanzarLlamadaPrivadaZego(peerId, appConfig.video_duracion_seg || 10, "priv10s");
       } catch (err) {
         console.error("Error en iniciarVideo10s:", err);
         finalizarVideo();
       }
+    }
+
+    async function lanzarLlamadaPrivadaZego(peerId, duracionSeg, prefix) {
+      if (!ZEGO_APP_ID || !ZEGO_SERVER_SECRET) {
+        alert("Falta configurar ZEGO_APP_ID y ZEGO_SERVER_SECRET en el código.");
+        return;
+      }
+      if (!currentUser || !currentProfile) {
+        alert("Espera a que cargue tu sesión antes de iniciar la videollamada.");
+        return;
+      }
+
+      const sdkListo = await esperarZegoSDK(10000);
+      if (!sdkListo || !window.ZegoUIKitPrebuilt) {
+        alert("No se pudo cargar el kit de videollamada desde la red.");
+        return;
+      }
+
+      finalizarVideo(true);
+
+      const modal = document.getElementById("video-modal");
+      const container = document.getElementById("zego-container");
+      if (!modal || !container) return;
+
+      modal.classList.remove("hidden");
+      container.innerHTML = '<div id="zego-player" style="width:100%;height:100%;"></div>';
+
+      const roomId = obtenerSalaVideoPrivada(peerId, prefix);
+      activePrivateRoomId = roomId;
+      activePrivatePeerId = peerId;
+
+      let restantes = Math.max(1, Number(duracionSeg) || 10);
+      const timerEl = document.getElementById("video-timer");
+      if (timerEl) timerEl.textContent = `Tiempo restante: ${formatearReloj(restantes)}`;
+
+      sofiEnLlamada = true;
+      sofiCallTargetId = String(peerId);
+      actualizarAvisoSofiEnLlamada();
+      actualizarUIEmision();
+
+      if (typeof broadcastSofiCallState === "function") {
+        broadcastSofiCallState(true, peerId);
+      }
+      if (typeof broadcastPrivateCallInvite === "function") {
+        broadcastPrivateCallInvite(peerId, roomId, "ringing", restantes);
+      }
+
+      callRingInterval = setInterval(() => {
+        if (!activePrivatePeerId || restantes <= 0) return;
+        if (typeof broadcastPrivateCallInvite === "function") {
+          broadcastPrivateCallInvite(activePrivatePeerId, activePrivateRoomId, "ringing", restantes);
+        }
+        if (typeof broadcastSofiCallState === "function") {
+          broadcastSofiCallState(true, activePrivatePeerId);
+        }
+      }, 1500);
+
+      const safeUserId = String(currentUser.id).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24) || "user_1";
+      const safeUserName = `${currentProfile.nombre} ${currentProfile.primer_apellido}`.trim() || "Sofi";
+
+      videoStartTimeout = setTimeout(() => {
+        try {
+          const playerEl = document.getElementById("zego-player");
+          const modalNow = document.getElementById("video-modal");
+          if (!playerEl || !modalNow || modalNow.classList.contains("hidden")) return;
+
+          const kitToken = ZegoUIKitPrebuilt.generateKitTokenForTest(
+            Number(ZEGO_APP_ID),
+            ZEGO_SERVER_SECRET,
+            roomId,
+            safeUserId,
+            safeUserName
+          );
+          zegoInstance = ZegoUIKitPrebuilt.create(kitToken);
+          zegoInstance.joinRoom({
+            container: playerEl,
+            scenario: { mode: ZegoUIKitPrebuilt.OneONoneCall },
+            showPreJoinView: false,
+            turnOnCameraWhenJoining: true,
+            turnOnMicrophoneWhenJoining: true
+          });
+
+          videoInterval = setInterval(() => {
+            restantes--;
+            const tEl = document.getElementById("video-timer");
+            if (tEl) tEl.textContent = `Tiempo restante: ${formatearReloj(Math.max(restantes, 0))}`;
+            if (restantes <= 0) finalizarVideo();
+          }, 1000);
+        } catch (err) {
+          console.error("Error iniciando ZegoCloud:", err);
+          alert("No se pudo iniciar la videollamada: " + (err?.message || err));
+          finalizarVideo();
+        }
+      }, 200);
     }
 
     function finalizarVideo(keepModalOpen = false) {
