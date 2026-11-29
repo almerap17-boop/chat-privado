@@ -109,6 +109,7 @@
       </div>
       <div class="header-actions">
         <button id="btn-video" class="icon-btn hidden" onclick="iniciarVideo10s()">📹 Video 10s</button>
+        <button id="btn-5min" class="icon-btn hidden" onclick="abrirOpcion5Min()">💳 5 min</button>
         <button id="btn-admin" class="icon-btn hidden" onclick="abrirAdmin()">⚙️ Admin</button>
         <button class="icon-btn" onclick="cerrarSesion()">Salir</button>
       </div>
@@ -190,6 +191,20 @@
     </div>
   </div>
 
+  <!-- MODAL SUSCRIPCIÓN / PAGO VIDEOLLAMADA 5 MIN (SOLO MIEMBROS) -->
+  <div id="vip-5min-modal" class="modal hidden" style="z-index: 9998;">
+    <div class="modal-box" style="text-align:center; border: 2px solid #00a884;">
+      <h3 style="color:#34d399;">💳 Videollamada privada de 5 min</h3>
+      <p style="margin:12px 0 14px; font-size:0.95rem;">
+        La videollamada gratuita de prueba es de 10s iniciada por Sofi. Para solicitar un pase o suscripción de <strong>5 minutos</strong>, envía tu solicitud o comprobante a Sofi en el chat privado.
+      </p>
+      <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+        <button class="btn" onclick="solicitarPase5MinEnChat()">Solicitar en chat privado</button>
+        <button class="btn" style="background:#374151;" onclick="cerrarModal5Min()">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const SUPABASE_URL = "https://bnsfzzieijksyhykirbj.supabase.co";
     const SUPABASE_ANON_KEY = "sb_publishable_wMostaAoSNRMqydKsUTNFg_mpjhh_cV";
@@ -233,6 +248,50 @@
 
     function getPrivatePeerStorageKey(uid = currentUser?.id) {
       return `sofi_private_peer_${uid || "anon"}`;
+    }
+
+    function getCalledPeersKey(adminId = currentUser?.id) {
+      return `sofi_called_peers_${adminId || "anon"}`;
+    }
+
+    function obtenerUsuariosYaLlamados() {
+      if (!currentUser?.id || currentProfile?.rol !== "admin") return [];
+      try {
+        const list = JSON.parse(localStorage.getItem(getCalledPeersKey(currentUser.id)) || "[]");
+        return Array.isArray(list) ? list.map(String) : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function marcarUsuarioYaLlamado(peerId) {
+      if (!currentUser?.id || currentProfile?.rol !== "admin" || !peerId) return;
+      try {
+        const setIds = new Set(obtenerUsuariosYaLlamados());
+        setIds.add(String(peerId));
+        localStorage.setItem(getCalledPeersKey(currentUser.id), JSON.stringify([...setIds]));
+      } catch (e) {}
+    }
+
+    function abrirOpcion5Min() {
+      if (currentProfile?.rol === "admin") return;
+      document.getElementById("vip-5min-modal")?.classList.remove("hidden");
+    }
+
+    function cerrarModal5Min() {
+      document.getElementById("vip-5min-modal")?.classList.add("hidden");
+    }
+
+    async function solicitarPase5MinEnChat() {
+      cerrarModal5Min();
+      if (chatMode !== "private") {
+        await cambiarModoChat("private");
+      }
+      const input = document.getElementById("msg-input");
+      if (input) {
+        input.value = "Hola Sofi, me interesa la suscripción / pase de videollamada de 5 min.";
+        input.focus();
+      }
     }
 
     function guardarPantallaActual(uid = currentUser?.id) {
@@ -736,17 +795,37 @@
 
     function actualizarUIEmision() {
       const btnVid = document.getElementById("btn-video");
+      const btn5Min = document.getElementById("btn-5min");
       const esAdmin = currentProfile?.rol === "admin";
       const esPrivado = chatMode === "private";
-      const tieneDestinoPrivado = Boolean(obtenerDestinatarioPrivadoId());
+      const peerId = obtenerDestinatarioPrivadoId();
+      const tieneDestinoPrivado = Boolean(peerId);
 
+      // Opción 5 min: SOLO visible para usuarios normales (nunca para Sofi)
+      if (btn5Min) {
+        btn5Min.classList.toggle("hidden", esAdmin);
+      }
+
+      // Botón Video 10s: SOLO para Sofi en chat privado, deshabilitado si ya llamó a ese usuario o está en llamada
       if (btnVid) {
         if (esAdmin && appConfig.video_activa && esPrivado && tieneDestinoPrivado) {
           btnVid.classList.remove("hidden");
-          btnVid.classList.add("video-on");
+          const yaLlamado = obtenerUsuariosYaLlamados().includes(String(peerId));
+          const bloqueado = sofiEnLlamada || yaLlamado;
+          btnVid.disabled = bloqueado;
+          btnVid.classList.toggle("video-on", !bloqueado);
+          btnVid.style.opacity = bloqueado ? "0.55" : "1";
+          btnVid.style.cursor = bloqueado ? "not-allowed" : "pointer";
+          btnVid.textContent = sofiEnLlamada
+            ? "📹 En llamada..."
+            : (yaLlamado ? "📹 Ya llamado" : "📹 Video 10s");
         } else {
           btnVid.classList.add("hidden");
           btnVid.classList.remove("video-on");
+          btnVid.disabled = false;
+          btnVid.style.opacity = "1";
+          btnVid.style.cursor = "pointer";
+          btnVid.textContent = "📹 Video 10s";
         }
       }
 
@@ -1196,6 +1275,16 @@
           alert("Selecciona primero un miembro para iniciar la videollamada privada.");
           return;
         }
+        if (sofiEnLlamada) {
+          alert("Ya tienes una videollamada activa. Finalízala antes de llamar a otro usuario.");
+          actualizarUIEmision();
+          return;
+        }
+        if (obtenerUsuariosYaLlamados().includes(String(peerId))) {
+          alert("Ya realizaste una videollamada a este usuario.");
+          actualizarUIEmision();
+          return;
+        }
         if (!ZEGO_APP_ID || !ZEGO_SERVER_SECRET) {
           alert("Falta configurar ZEGO_APP_ID y ZEGO_SERVER_SECRET en el código.");
           return;
@@ -1211,6 +1300,7 @@
           return;
         }
 
+        marcarUsuarioYaLlamado(peerId);
         finalizarVideo(true);
 
         const modal = document.getElementById("video-modal");
@@ -1231,6 +1321,7 @@
         sofiEnLlamada = true;
         sofiCallTargetId = String(peerId);
         actualizarAvisoSofiEnLlamada();
+        actualizarUIEmision();
 
         if (typeof broadcastSofiCallState === "function") {
           broadcastSofiCallState(true, peerId);
@@ -1322,6 +1413,7 @@
         sofiEnLlamada = false;
         sofiCallTargetId = "";
         actualizarAvisoSofiEnLlamada();
+        actualizarUIEmision();
         if (typeof broadcastSofiCallState === "function") {
           broadcastSofiCallState(false, "");
         }
