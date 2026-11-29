@@ -208,6 +208,36 @@
     let sofiEnLlamada = false;
     let cambiandoModoChat = false;
 
+    function getChatModeStorageKey(uid = currentUser?.id) {
+      return `sofi_chat_mode_${uid || "anon"}`;
+    }
+
+    function getPrivatePeerStorageKey(uid = currentUser?.id) {
+      return `sofi_private_peer_${uid || "anon"}`;
+    }
+
+    function guardarPantallaActual(uid = currentUser?.id) {
+      if (!uid) return;
+      try {
+        localStorage.setItem(getChatModeStorageKey(uid), chatMode === "private" ? "private" : "group");
+        if (selectedPrivatePeerId) {
+          localStorage.setItem(getPrivatePeerStorageKey(uid), selectedPrivatePeerId);
+        }
+      } catch (e) {}
+    }
+
+    function leerPantallaGuardada(uid = currentUser?.id) {
+      if (!uid) return { savedMode: "group", savedPeer: "" };
+      try {
+        const rawMode = localStorage.getItem(getChatModeStorageKey(uid));
+        const savedMode = rawMode === "private" ? "private" : "group";
+        const savedPeer = localStorage.getItem(getPrivatePeerStorageKey(uid)) || "";
+        return { savedMode, savedPeer };
+      } catch (e) {
+        return { savedMode: "group", savedPeer: "" };
+      }
+    }
+
     function mostrarModalRegistroExitoso(email) {
       pendingRegisteredEmail = email;
       document.getElementById("registered-email-badge").textContent = email;
@@ -431,18 +461,27 @@
           document.getElementById("btn-admin").classList.add("hidden");
         }
 
+        const { savedMode, savedPeer } = leerPantallaGuardada(user.id);
+        selectedPrivatePeerId = savedPeer || "";
+        chatMode = savedMode;
+
         await cargarSofiYContactos();
         await cargarConfig();
-        chatMode = "group";
         actualizarModoUI();
-        await cargarMensajes();
+
+        if (chatMode === "private") {
+          await cargarMensajesPrivados();
+        } else {
+          await cargarMensajes();
+        }
+
         await suscribirTiempoReal();
       } finally {
         isLoadingSession = false;
       }
     }
 
-   async function cargarSofiYContactos() {
+    async function cargarSofiYContactos() {
       const { data: admins } = await sb
         .from("perfiles")
         .select("id, nombre, primer_apellido, rol")
@@ -512,6 +551,7 @@
       cambiandoModoChat = true;
       try {
         chatMode = nuevoModo === "private" ? "private" : "group";
+        guardarPantallaActual();
         actualizarModoUI();
 
         if (chatMode === "private") {
@@ -529,6 +569,7 @@
 
     async function seleccionarUsuarioPrivado(peerId) {
       selectedPrivatePeerId = peerId || "";
+      guardarPantallaActual();
       if (chatMode === "private") {
         await cargarMensajesPrivados();
       }
