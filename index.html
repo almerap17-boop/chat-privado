@@ -605,7 +605,7 @@
       }
     }
 
-   function coincideConversacionPrivada(msg) {
+    function coincideConversacionPrivada(msg) {
       if (!currentUser || !msg) return false;
       const peerId = String(obtenerDestinatarioPrivadoId() || "");
       const myId = String(currentUser.id || "");
@@ -646,7 +646,7 @@
     function renderMensajePrivado(m) {
       if (!currentUser || !m?.id || document.getElementById("pmsg-" + m.id)) return;
       const cont = document.getElementById("messages");
-      const esMio = m.remitente_id === currentUser.id;
+      const esMio = String(m.remitente_id) === String(currentUser.id);
       const div = document.createElement("div");
       div.id = "pmsg-" + m.id;
       div.className = "msg " + (esMio ? "out" : "in");
@@ -699,12 +699,13 @@
 
     function actualizarUIEmision() {
       const btnVid = document.getElementById("btn-video");
+      const esAdmin = currentProfile?.rol === "admin";
       const esPrivado = chatMode === "private";
       const tieneDestinoPrivado = Boolean(obtenerDestinatarioPrivadoId());
 
-      // Videollamadas 10s EXCLUSIVAS dentro de Chats privados 1 a 1
+      // Videollamadas 10s EXCLUSIVAS para Sofi (admin) dentro de Chats privados 1 a 1
       if (btnVid) {
-        if (appConfig.video_activa && esPrivado && tieneDestinoPrivado) {
+        if (esAdmin && appConfig.video_activa && esPrivado && tieneDestinoPrivado) {
           btnVid.classList.remove("hidden");
           btnVid.classList.add("video-on");
         } else {
@@ -736,7 +737,7 @@
     function renderMensaje(m) {
       if (!currentUser || !m?.id || document.getElementById("msg-" + m.id)) return;
       const cont = document.getElementById("messages");
-      const esMio = m.autor_id === currentUser.id;
+      const esMio = String(m.autor_id) === String(currentUser.id);
       const div = document.createElement("div");
       div.id = "msg-" + m.id;
       div.className = "msg " + (esMio ? "out" : "in");
@@ -925,7 +926,7 @@
     async function abrirFotoPrivadaUnica(ev, msgId, remitenteId, fotoPath) {
       if (ev) ev.preventDefault();
       if (activePhotoDestroy) return;
-      if (!currentUser || remitenteId === currentUser.id) return;
+      if (!currentUser || String(remitenteId) === String(currentUser.id)) return;
 
       if (hasViewedPhoto(msgId)) {
         alert("Ya viste esta foto privada de vista única.");
@@ -1050,6 +1051,10 @@
 
     async function iniciarVideo10s() {
       try {
+        if (currentProfile?.rol !== "admin") {
+          alert("Solo Sofi puede iniciar videollamadas privadas.");
+          return;
+        }
         if (chatMode !== "private") {
           alert("Las videollamadas solo se pueden iniciar dentro del chat privado.");
           return;
@@ -1057,11 +1062,6 @@
         const peerId = obtenerDestinatarioPrivadoId();
         if (!peerId) {
           alert("Selecciona primero un miembro para iniciar la videollamada privada.");
-          return;
-        }
-        if (sofiEnLlamada && currentProfile?.rol !== "admin") {
-          actualizarAvisoSofiEnLlamada();
-          alert("Sofi está en videollamada en este momento.");
           return;
         }
         if (!ZEGO_APP_ID || !ZEGO_SERVER_SECRET) {
@@ -1088,12 +1088,10 @@
         modal.classList.remove("hidden");
         container.innerHTML = '<div id="zego-player" style="width:100%;height:100%;"></div>';
 
-        if (currentProfile?.rol === "admin") {
-          sofiEnLlamada = true;
-          actualizarAvisoSofiEnLlamada();
-          if (typeof broadcastSofiCallState === "function") {
-            broadcastSofiCallState(true);
-          }
+        sofiEnLlamada = true;
+        actualizarAvisoSofiEnLlamada();
+        if (typeof broadcastSofiCallState === "function") {
+          broadcastSofiCallState(true);
         }
 
         let restantes = appConfig.video_duracion_seg || 10;
@@ -1102,7 +1100,7 @@
 
         const roomId = obtenerSalaVideoPrivada(peerId);
         const safeUserId = String(currentUser.id).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24) || "user_1";
-        const safeUserName = `${currentProfile.nombre} ${currentProfile.primer_apellido}`.trim() || "Miembro";
+        const safeUserName = `${currentProfile.nombre} ${currentProfile.primer_apellido}`.trim() || "Sofi";
 
         videoStartTimeout = setTimeout(() => {
           try {
