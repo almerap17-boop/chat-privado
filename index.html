@@ -83,6 +83,17 @@
     <div class="error-msg" id="auth-error"></div>
   </div>
 
+  <!-- MODAL DE REGISTRO EXITOSO -->
+  <div id="register-success-modal" class="modal hidden">
+    <div class="modal-box success-modal-box">
+      <div class="success-icon">✓</div>
+      <h3>¡Registro completado!</h3>
+      <p class="success-text">Tu cuenta y tu foto quedaron registradas en EL CHAT DE SOFI. Ya puedes iniciar sesión con tu correo y contraseña.</p>
+      <div id="registered-email-badge" class="success-email"></div>
+      <button class="btn" onclick="irAIniciarSesionTrasRegistro()">Ir a iniciar sesión</button>
+    </div>
+  </div>
+
   <!-- PANTALLA PRINCIPAL DEL CHAT -->
   <div id="app-screen" class="hidden">
     <header>
@@ -174,6 +185,23 @@
     let isLoadingSession = false;
     let zegoRespaldoCargado = false;
     let selfiePreviewUrl = null;
+    let pendingRegisteredEmail = "";
+
+    function mostrarModalRegistroExitoso(email) {
+      pendingRegisteredEmail = email;
+      document.getElementById("registered-email-badge").textContent = email;
+      document.getElementById("register-success-modal").classList.remove("hidden");
+    }
+
+    function irAIniciarSesionTrasRegistro() {
+      document.getElementById("register-success-modal").classList.add("hidden");
+      switchTab("login");
+      if (pendingRegisteredEmail) {
+        document.getElementById("auth-email").value = pendingRegisteredEmail;
+      }
+      document.getElementById("auth-pass").value = "";
+      document.getElementById("auth-pass").focus();
+    }
 
     function previewSelfie(event) {
       const file = event.target.files[0];
@@ -324,7 +352,9 @@
             await sb.auth.signOut();
             return;
           }
-          await cargarSesion(data.user);
+
+          await sb.auth.signOut();
+          mostrarModalRegistroExitoso(email);
         }
       }
     }
