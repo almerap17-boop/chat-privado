@@ -149,26 +149,30 @@ function notifyPhotoUploading(uploading, targetPeerId = null) {
   renderActivityIndicator();
 }
 
-function broadcastSofiCallState(inCall) {
+function broadcastSofiCallState(inCall, targetUserId = "") {
   if (!rtChannel || !currentUser || currentProfile?.rol !== "admin") return;
   rtChannel.send({
     type: "broadcast",
     event: "sofi_call_state",
-    payload: { inCall: Boolean(inCall) }
+    payload: {
+      inCall: Boolean(inCall),
+      target_user_id: targetUserId ? String(targetUserId) : ""
+    }
   }).catch(() => {});
 }
 
-function broadcastPrivateCallInvite(targetUserId, roomId, action = "ringing") {
+function broadcastPrivateCallInvite(targetUserId, roomId, action = "ringing", remainingSec = 10) {
   if (!rtChannel || !currentUser || currentProfile?.rol !== "admin" || !targetUserId) return;
   rtChannel.send({
     type: "broadcast",
     event: "private_call_invite",
     payload: {
-      from_user_id: currentUser.id,
+      from_user_id: String(currentUser.id),
       from_name: `${currentProfile.nombre} ${currentProfile.primer_apellido}`.trim() || "Sofi",
       target_user_id: String(targetUserId),
-      room_id: roomId,
-      action
+      room_id: String(roomId || ""),
+      action,
+      remaining_sec: Number(remainingSec) || 10
     }
   }).catch(() => {});
 }
@@ -186,8 +190,8 @@ async function broadcastNewMessage(msgData, isPrivate = false) {
 async function manejarMensajePrivadoEntrante(msg) {
   if (!msg || !currentUser) return;
   const participa =
-    msg.remitente_id === currentUser.id ||
-    msg.destinatario_id === currentUser.id;
+    String(msg.remitente_id) === String(currentUser.id) ||
+    String(msg.destinatario_id) === String(currentUser.id);
   if (!participa) return;
 
   remoteTypingMap.delete(msg.remitente_id);
@@ -269,6 +273,9 @@ async function suscribirTiempoReal() {
     .on("broadcast", { event: "sofi_call_state" }, ({ payload }) => {
       if (typeof sofiEnLlamada !== "undefined") {
         sofiEnLlamada = Boolean(payload?.inCall);
+      }
+      if (typeof sofiCallTargetId !== "undefined") {
+        sofiCallTargetId = payload?.target_user_id ? String(payload.target_user_id) : "";
       }
       if (typeof actualizarAvisoSofiEnLlamada === "function") {
         actualizarAvisoSofiEnLlamada();
