@@ -1,131 +1,82 @@
-let chatChannel = null;
+let rtChannel = null;
 let typingStopTimeout = null;
-let lastActivitySent = "";
-const activeActivities = new Map();
+let remoteTypingMap = new Map();
+let isPhotoUploading = false;
 
-function renderActivityIndicator() {
+function setTypingIndicatorText(text) {
   const el = document.getElementById("typing-indicator");
   if (!el) return;
+  el.textContent = text || "";
+  el.classList.toggle("active", Boolean(text));
+}
 
-  const items = Array.from(activeActivities.values());
-  if (!items.length) {
-    el.textContent = "";
+function renderActivityIndicator() {
+  if (isPhotoUploading) {
+    setTypingIndicatorText("Enviando foto...");
     return;
   }
-
-  const writing = items.filter(x => x.type === "writing").map(x => x.name);
-  const uploading = items.filter(x => x.type === "photo").map(x => x.name);
-
-  const parts = [];
-  if (uploading.length) {
-    parts.push(`${uploading.join(", ")} ${uploading.length > 1 ? "están enviando foto..." : "está enviando foto..."}`);
+  const now = Date.now();
+  const activeNames = [];
+  for (const [uid, info] of remoteTypingMap.entries()) {
+    if (uid === currentUser?.id) continue;
+    if (now - info.ts > 4500) {
+      remoteTypingMap.delete(uid);
+    } else if (info.name) {
+      activeNames.push(info.name);
+    }
   }
-  if (writing.length) {
-    parts.push(`${writing.join(", ")} ${writing.length > 1 ? "están escribiendo..." : "está escribiendo..."}`);
-  }
-
-  el.textContent = parts.join(" • ");
-}
-
-function setRemoteActivity(userId, name, type) {
-  if (!userId || userId === currentUser?.id) return;
-  if (!type) {
-    activeActivities.delete(userId);
+  if (activeNames.length === 0) {
+    setTypingIndicatorText("");
+  } else if (activeNames.length === 1) {
+    setTypingIndicatorText(`${activeNames[0]} está escribiendo...`);
+  } else if (activeNames.length === 2) {
+    setTypingIndicatorText(`${activeNames[0]} y ${activeNames[1]} están escribiendo...`);
   } else {
-    activeActivities.set(userId, { name: name || "Alguien", type, updatedAt: Date.now() });
+    setTypingIndicatorText(`${activeNames.length} personas están escribiendo...`);
   }
-  renderActivityIndicator();
 }
 
-async function emitActivity(type) {
-  if (!chatChannel || !currentUser || !currentProfile) return;
-  const signature = `${type}:${currentUser.id}`;
-  if (type && lastActivitySent === signature) return;
-  lastActivitySent = type ? signature : "";
-
-  try {
-    await chatChannel.send({
-      type: "broadcast",
-      event: "activity",
-      payload: {
-        userId: currentUser.id,
-        name: `${currentProfile.nombre} ${currentProfile.primer_apellido}`.trim(),
-        type: type || null
-      }
-    });
-  } catch (e) {}
+function emitActivity(activityType) {
+  if (!rtChannel || !currentUser || !currentProfile) return;
+  const fullName = `${currentProfile.nombre} ${currentProfile.primer_apellido}`.trim();
+  rtChannel.send({
+    type: "broadcast",
+    event: "activity",
+    payload: {
+      user_id: currentUser.id,
+      user_name: fullName,
+      activity: activityType
+    }
+  }).catch(() => {});
 }
 
 function notifyTyping() {
-  if (!currentUser) return;
-  emitActivity("writing");
+  if (!currentUser || !currentProfile) return;
+  emitActivity("typing");
   if (typingStopTimeout) clearTimeout(typingStopTimeout);
   typingStopTimeout = setTimeout(() => {
     emitActivity(null);
-  }, 1500);
+  }, 1800);
 }
 
-function notifyPhotoUploading(isUploading) {
-  if (!currentUser) return;
-  emitActivity(isUploading ? "photo" : null);
-}
-
-async function broadcastNewMessage(msgObj) {
-  if (!chatChannel || !msgObj) return;
-  try {
-    await chatChannel.send({
-      type: "broadcast",
-      event: "new_message",
-      payload: msgObj
-    });
-  } catch (e) {}
-}
-
-async function suscribirTiempoReal() {
-  if (chatChannel) {
-    await sb.removeChannel(chatChannel);
-    chatChannel = null;
+function notifyPhotoUploading(uploading) {
+  isPhotoUploading = Boolean(uploading);
+  if (isPhotoUploading) {
+    emitActivity("uploading_photo");
+    renderActivityIndicator();
+  } else {
+    emitActivity(null);
+    renderActivityIndicator();
   }
-  activeActivities.clear();
-  renderActivityIndicator();
+}
 
-  chatChannel = sb.channel("sala-chat-general", {
-    config: { broadcast: { ack: false } }
-  })
-    .on("broadcast", { event: "new_message" }, (payload) => {
-      if (payload?.payload) {
-        renderMensaje(payload.payload);
-      }
-    })
-    .on("broadcast", { event: "activity" }, (payload) => {
-      const data = payload?.payload;
-      if (!data?.userId) return;
-      setRemoteActivity(data.userId, data.name, data.type);
-    })
-    .on("postgres_changes", { event: "INSERT", schema: "public", table: "mensajes" }, async (payload) => {
-      const { data } = await sb
-        .from("mensajes")
-        .select("*, perfiles(nombre, primer_apellido, pais, ciudad)")
-        .eq("id", payload.new.id)
-        .single();
-      if (data) renderMensaje(data);
-    })
-    .on("postgres_changes", { event: "DELETE", schema: "public", table: "mensajes" }, (payload) => {
-      const el = document.getElementById("msg-" + payload.old.id);
-      if (el) el.remove();
-    })
-    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "app_config" }, (payload) => {
-      appConfig = payload.new;
-      actualizarUIEmision();
-      if (!appConfig.video_activa) finalizarVideo();
-    })
-    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "perfiles" }, async (payload) => {
-      if (currentUser && payload.new.id === currentUser.id && payload.new.bloqueado) {
-        alert("Has sido bloqueado por el administrador.");
-        await sb.auth.signOut();
-      }
-    })
-    .subscribe();
+async function broadcastNewMessage(msgData, isPrivate = false) {
+  if (!rtChannel || !msgData?.id) return;
+  await rtChannel.send({
+    type: "broadcast",
+    event: isPrivate ? "new_private_message" : "new_message",
+    payload: msgData
+  }).catch(() => {});
 }
 
 async function desconectarTiempoReal() {
@@ -133,11 +84,134 @@ async function desconectarTiempoReal() {
     clearTimeout(typingStopTimeout);
     typingStopTimeout = null;
   }
-  lastActivitySent = "";
-  activeActivities.clear();
-  renderActivityIndicator();
-  if (chatChannel) {
-    await sb.removeChannel(chatChannel);
-    chatChannel = null;
+  remoteTypingMap.clear();
+  isPhotoUploading = false;
+  setTypingIndicatorText("");
+
+  if (rtChannel && typeof sb !== "undefined") {
+    try {
+      await sb.removeChannel(rtChannel);
+    } catch (e) {}
+    rtChannel = null;
   }
+}
+
+async function suscribirTiempoReal() {
+  await desconectarTiempoReal();
+  if (!currentUser || typeof sb === "undefined") return;
+
+  rtChannel = sb.channel("sala-privada-realtime", {
+    config: { broadcast: { ack: false } }
+  });
+
+  rtChannel
+    .on("broadcast", { event: "new_message" }, async ({ payload }) => {
+      if (!payload?.id) return;
+      if (!payload.perfiles && payload.autor_id) {
+        const { data: prof } = await sb
+          .from("perfiles")
+          .select("nombre, primer_apellido, pais, ciudad")
+          .eq("id", payload.autor_id)
+          .single();
+        if (prof) payload.perfiles = prof;
+      }
+      if (typeof chatMode === "undefined" || chatMode === "group") {
+        if (typeof renderMensaje === "function") renderMensaje(payload);
+      }
+    })
+    .on("broadcast", { event: "new_private_message" }, async ({ payload }) => {
+      if (!payload?.id) return;
+      const participa =
+        payload.remitente_id === currentUser.id ||
+        payload.destinatario_id === currentUser.id ||
+        currentProfile?.rol === "admin";
+      if (!participa) return;
+
+      if (typeof chatMode !== "undefined" && chatMode === "private" && typeof coincideConversacionPrivada === "function") {
+        if (coincideConversacionPrivada(payload)) {
+          if (typeof renderMensajePrivado === "function") renderMensajePrivado(payload);
+        }
+      }
+    })
+    .on("broadcast", { event: "activity" }, ({ payload }) => {
+      if (!payload?.user_id || payload.user_id === currentUser.id) return;
+      if (payload.activity === "typing") {
+        remoteTypingMap.set(payload.user_id, {
+          name: payload.user_name || "Alguien",
+          ts: Date.now()
+        });
+      } else {
+        remoteTypingMap.delete(payload.user_id);
+      }
+      renderActivityIndicator();
+    })
+    .on(
+      "postgres_changes",
+      { event: "INSERT", schema: "public", table: "mensajes" },
+      async (payload) => {
+        const row = payload?.new;
+        if (!row?.id || document.getElementById("msg-" + row.id)) return;
+        const { data: fullMsg } = await sb
+          .from("mensajes")
+          .select("*, perfiles(nombre, primer_apellido, pais, ciudad)")
+          .eq("id", row.id)
+          .single();
+        if (fullMsg && (typeof chatMode === "undefined" || chatMode === "group") && typeof renderMensaje === "function") {
+          renderMensaje(fullMsg);
+        }
+      }
+    )
+    .on(
+      "postgres_changes",
+      { event: "INSERT", schema: "public", table: "mensajes_privados" },
+      async (payload) => {
+        const row = payload?.new;
+        if (!row?.id || document.getElementById("pmsg-" + row.id)) return;
+        if (typeof chatMode !== "undefined" && chatMode === "private" && typeof coincideConversacionPrivada === "function") {
+          if (coincideConversacionPrivada(row) && typeof renderMensajePrivado === "function") {
+            renderMensajePrivado(row);
+          }
+        }
+      }
+    )
+    .on(
+      "postgres_changes",
+      { event: "DELETE", schema: "public", table: "mensajes" },
+      (payload) => {
+        const oldId = payload?.old?.id;
+        if (oldId) {
+          const el = document.getElementById("msg-" + oldId);
+          if (el) el.remove();
+        }
+      }
+    )
+    .on(
+      "postgres_changes",
+      { event: "UPDATE", schema: "public", table: "app_config", filter: "id=eq.1" },
+      (payload) => {
+        if (payload?.new && typeof appConfig !== "undefined") {
+          appConfig = { ...appConfig, ...payload.new };
+          if (typeof actualizarUIEmision === "function") actualizarUIEmision();
+        }
+      }
+    )
+    .on(
+      "postgres_changes",
+      { event: "UPDATE", schema: "public", table: "perfiles" },
+      async (payload) => {
+        const updated = payload?.new;
+        if (!updated?.id || !currentUser) return;
+        if (updated.id === currentUser.id && updated.bloqueado) {
+          alert("Tu cuenta ha sido suspendida por el administrador.");
+          if (typeof cerrarSesion === "function") await cerrarSesion();
+        }
+      }
+    )
+    .subscribe();
+
+  setInterval(() => {
+    if (remoteTypingMap.size > 0) {
+      renderActivityIndicator();
+    }
+  }, 1500);
 }
