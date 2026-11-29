@@ -158,6 +158,21 @@ function broadcastSofiCallState(inCall) {
   }).catch(() => {});
 }
 
+function broadcastPrivateCallInvite(targetUserId, roomId, action = "ringing") {
+  if (!rtChannel || !currentUser || currentProfile?.rol !== "admin" || !targetUserId) return;
+  rtChannel.send({
+    type: "broadcast",
+    event: "private_call_invite",
+    payload: {
+      from_user_id: currentUser.id,
+      from_name: `${currentProfile.nombre} ${currentProfile.primer_apellido}`.trim() || "Sofi",
+      target_user_id: String(targetUserId),
+      room_id: roomId,
+      action
+    }
+  }).catch(() => {});
+}
+
 async function broadcastNewMessage(msgData, isPrivate = false) {
   if (!rtChannel || !msgData?.id) return;
   const eventName = isPrivate ? "new_private_message" : "new_message";
@@ -257,6 +272,13 @@ async function suscribirTiempoReal() {
       }
       if (typeof actualizarAvisoSofiEnLlamada === "function") {
         actualizarAvisoSofiEnLlamada();
+      }
+    })
+    .on("broadcast", { event: "private_call_invite" }, ({ payload }) => {
+      if (!payload || !currentUser) return;
+      if (String(payload.target_user_id) !== String(currentUser.id)) return;
+      if (typeof manejarInvitacionLlamadaPrivada === "function") {
+        manejarInvitacionLlamadaPrivada(payload);
       }
     })
     .on(
