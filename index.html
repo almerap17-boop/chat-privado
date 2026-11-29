@@ -291,6 +291,7 @@
     let activePrivatePeerId = "";
     let rejectedRoomId = "";
 
+
     const PASS_ORDERS_KEY = "sofi_pass_orders_v1";
     let ordenesCache = [];
     let supabaseOrdersEnabled = true;
@@ -320,49 +321,60 @@
       } catch (e) {}
     }
 
-    function mezclarOrdenes(dbList, localList) {
-      const map = new Map();
-      (localList || []).forEach((o) => { if (o?.id) map.set(String(o.id), o); });
-      (dbList || []).forEach((o) => { if (o?.id) map.set(String(o.id), o); });
-      return [...map.values()].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
-    }
-
     async function sincronizarOrdenesPases() {
       const localList = leerOrdenesLocal();
-      if (!currentUser || !supabaseOrdersEnabled) {
-        ordenesCache = localList;
-        return ordenesCache;
+      if (!currentUser) {
+        ordenesCache = [];
+        return [];
       }
-      try {
-        let query = sb.from("ordenes_pases").select("*").order("created_at", { ascending: false }).limit(200);
-        if (currentProfile?.rol !== "admin") {
-          query = query.eq("user_id", currentUser.id);
+
+      if (supabaseOrdersEnabled) {
+        try {
+          let query = sb.from("ordenes_pases").select("*").order("created_at", { ascending: false }).limit(200);
+          if (currentProfile?.rol !== "admin") {
+            query = query.eq("user_id", currentUser.id);
+          }
+          const { data, error } = await query;
+          if (!error && Array.isArray(data)) {
+            if (currentProfile?.rol === "admin") {
+              ordenesCache = data;
+            } else {
+              const map = new Map();
+              localList
+                .filter((o) => String(o.user_id) === String(currentUser.id))
+                .forEach((o) => { if (o?.id) map.set(String(o.id), o); });
+              data.forEach((o) => { if (o?.id) map.set(String(o.id), o); });
+              ordenesCache = [...map.values()].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+            }
+            return ordenesCache;
+          }
+        } catch (e) {
+          console.warn("Error leyendo ordenes_pases de Supabase:", e);
         }
-        const { data, error } = await query;
-        if (error) {
-          ordenesCache = localList;
-          return ordenesCache;
-        }
-        ordenesCache = mezclarOrdenes(data || [], localList);
-        guardarOrdenesLocal(ordenesCache);
-        return ordenesCache;
-      } catch (e) {
-        ordenesCache = localList;
-        return ordenesCache;
       }
+
+      if (currentProfile?.rol === "admin") {
+        ordenesCache = localList;
+      } else {
+        ordenesCache = localList.filter((o) => String(o.user_id) === String(currentUser.id));
+      }
+      return ordenesCache;
     }
 
     function leerOrdenesPases() {
-      if (!ordenesCache.length) {
-        ordenesCache = leerOrdenesLocal();
-      }
       return ordenesCache;
     }
 
     async function crearOrdenPase(userId, userName, planKey) {
       const plan = PLANES_USD[planKey] || PLANES_USD["5m"];
+      const uuidVal = (crypto && typeof crypto.randomUUID === "function")
+        ? crypto.randomUUID()
+        : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c =>
+            (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16)
+          );
+
       const nueva = {
-        id: crypto?.randomUUID ? crypto.randomUUID() : ("ord_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7)),
+        id: uuidVal,
         user_id: String(userId),
         user_name: userName || "Miembro",
         plan: planKey,
@@ -373,14 +385,15 @@
         created_at: new Date().toISOString()
       };
 
-      const updated = [nueva, ...leerOrdenesPases()];
-      ordenesCache = updated;
-      guardarOrdenesLocal(updated);
+      const localActual = leerOrdenesLocal();
+      guardarOrdenesLocal([nueva, ...localActual]);
+      ordenesCache = [nueva, ...ordenesCache];
 
-      if (supabaseOrdersEnabled && currentUser) {
+      if (currentUser) {
         const { error } = await sb.from("ordenes_pases").insert(nueva);
         if (error) {
-          console.warn("Tabla ordenes_pases aún no creada o sin permiso, usando respaldo local:", error.message);
+          console.error("No se guardó en Supabase ordenes_pases:", error);
+          alert("Atención: la orden quedó guardada en este navegador pero NO en Supabase (" + error.message + "). Revisa que exista la tabla ordenes_pases y sus políticas RLS.");
         }
       }
       return nueva;
@@ -389,18 +402,23 @@
     async function confirmarOrdenPase(orderId) {
       if (currentProfile?.rol !== "admin") return;
       const confirmedAt = new Date().toISOString();
-      const updated = leerOrdenesPases().map((o) =>
+
+      const updatedLocal = leerOrdenesLocal().map((o) =>
         String(o.id) === String(orderId) ? { ...o, status: "confirmed", confirmed_at: confirmedAt } : o
       );
-      ordenesCache = updated;
-      guardarOrdenesLocal(updated);
+      guardarOrdenesLocal(updatedLocal);
+      ordenesCache = ordenesCache.map((o) =>
+        String(o.id) === String(orderId) ? { ...o, status: "confirmed", confirmed_at: confirmedAt } : o
+      );
 
-      if (supabaseOrdersEnabled) {
-        await sb.from("ordenes_pases")
-          .update({ status: "confirmed", confirmed_at: confirmedAt })
-          .eq("id", orderId)
-          .catch(() => {});
+      const { error } = await sb.from("ordenes_pases")
+        .update({ status: "confirmed", confirmed_at: confirmedAt })
+        .eq("id", orderId);
+
+      if (error) {
+        alert("No se pudo actualizar en Supabase: " + error.message);
       }
+
       await abrirGestorPagosSofi();
       actualizarUIEmision();
     }
@@ -408,18 +426,20 @@
     async function marcarOrdenUsada(orderId) {
       if (!orderId) return;
       const usedAt = new Date().toISOString();
-      const updated = leerOrdenesPases().map((o) =>
+
+      const updatedLocal = leerOrdenesLocal().map((o) =>
         String(o.id) === String(orderId) ? { ...o, status: "used", used_at: usedAt } : o
       );
-      ordenesCache = updated;
-      guardarOrdenesLocal(updated);
+      guardarOrdenesLocal(updatedLocal);
+      ordenesCache = ordenesCache.map((o) =>
+        String(o.id) === String(orderId) ? { ...o, status: "used", used_at: usedAt } : o
+      );
 
-      if (supabaseOrdersEnabled) {
-        await sb.from("ordenes_pases")
-          .update({ status: "used", used_at: usedAt })
-          .eq("id", orderId)
-          .catch(() => {});
-      }
+      await sb.from("ordenes_pases")
+        .update({ status: "used", used_at: usedAt })
+        .eq("id", orderId)
+        .catch(() => {});
+
       actualizarUIEmision();
     }
 
@@ -460,6 +480,9 @@
       const listEl = document.getElementById("sofi-payments-list");
       if (!modal || !listEl) return;
 
+      listEl.innerHTML = '<div style="color:#94a3b8;padding:12px;font-size:0.86rem;">Consultando solicitudes...</div>';
+      modal.classList.remove("hidden");
+
       await sincronizarOrdenesPases();
       const orders = leerOrdenesPases();
       if (!orders.length) {
@@ -479,12 +502,11 @@
             ? `<button class="btn" style="padding:6px 10px;font-size:0.8rem;margin-top:6px;background:#0284c7;" onclick="irAChatYLlamarPase('${o.user_id}')">Ir al chat del usuario</button>`
             : "";
           return `<div style="background:#202c33;padding:10px;border-radius:10px;margin-bottom:8px;font-size:0.84rem;">
-            <div><strong>${escapeHtml(o.user_name)}</strong> — Pase ${o.plan_label} (${o.usd} USD) • ${badge}</div>
+            <div><strong>${escapeHtml(o.user_name)}</strong> — Pase ${escapeHtml(o.plan_label)} (${o.usd} USD) • ${badge}</div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">${btnConfirm}${btnSelectPeer}</div>
           </div>`;
         }).join("");
       }
-      modal.classList.remove("hidden");
     }
 
     function cerrarGestorPagosSofi() {
@@ -501,6 +523,10 @@
       await seleccionarUsuarioPrivado(String(userId));
     }
 
+
+
+
+    
     function abrirPerfilSofi() {
       if (currentProfile?.rol === "admin") return;
       document.getElementById("sofi-profile-modal")?.classList.remove("hidden");
