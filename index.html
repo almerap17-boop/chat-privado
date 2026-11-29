@@ -109,7 +109,8 @@
       </div>
       <div class="header-actions">
         <button id="btn-video" class="icon-btn hidden" onclick="iniciarVideo10s()">📹 Video 10s</button>
-        <button id="btn-5min" class="icon-btn hidden" onclick="abrirOpcion5Min()">💳 5 min</button>
+        <button id="btn-sofi-info" class="icon-btn hidden" onclick="abrirPerfilSofi()">👤 Sofi</button>
+        <button id="btn-5min" class="icon-btn hidden" onclick="abrirOpcion5Min()">💳 Pases</button>
         <button id="btn-admin" class="icon-btn hidden" onclick="abrirAdmin()">⚙️ Admin</button>
         <button class="icon-btn" onclick="cerrarSesion()">Salir</button>
       </div>
@@ -191,21 +192,35 @@
     </div>
   </div>
 
-  <!-- MODAL SUSCRIPCIÓN / PAGO VIDEOLLAMADA 5 MIN (SOLO MIEMBROS) -->
+  <!-- MODAL PRESENTACIÓN PRIVADA DE SOFI (SOLO MIEMBROS) -->
+  <div id="sofi-profile-modal" class="modal hidden" style="z-index: 9998;">
+    <div class="modal-box" style="text-align:left; border: 2px solid #00a884;">
+      <h3 style="color:#34d399; text-align:center;">👤 Perfil y presentación de Sofi</h3>
+      <div style="background:#202c33; padding:11px 13px; border-radius:10px; font-size:0.87rem; line-height:1.5; margin:12px 0;">
+        <div>• <strong>Quién soy:</strong> Sofi, joven femboy pasiva con experiencia virtual y real.</div>
+        <div>• <strong>Dinámica:</strong> trato serio, directo y garantizado; dinámica sumisa (escucho y sigo indicaciones).</div>
+        <div>• <strong>Límites fijos:</strong> no muestro rostro ni parte delantera; solo parte trasera y audio desactivado.</div>
+        <div>• <strong>Opciones:</strong> vestida de chica, ropa sexy/ajustada o sin ropa con juguetes, según lo acordado.</div>
+      </div>
+      <button class="btn" style="background:#374151;" onclick="cerrarPerfilSofi()">Cerrar</button>
+    </div>
+  </div>
+
+  <!-- MODAL PASES 5 MIN / 10 MIN (SOLO MIEMBROS) -->
   <div id="vip-5min-modal" class="modal hidden" style="z-index: 9998;">
     <div class="modal-box" style="text-align:left; border: 2px solid #00a884;">
-      <h3 style="color:#34d399; text-align:center;">💳 Pase privado de 5 min con Sofi</h3>
-      <p style="margin:10px 0; font-size:0.9rem; line-height:1.45;">
-        La videollamada previa de <strong>10s</strong> es para comprobar que Sofi es real. El pase de <strong>5 min</strong> se gestiona por pasarela sin exponer datos personales.
+      <h3 style="color:#34d399; text-align:center;">💳 Pases privados con Sofi</h3>
+      <p id="pass-trust-note" style="margin:10px 0; font-size:0.88rem; line-height:1.45;">
+        Previa real de 10s. Trato directo, serio y seguro: sin robos ni juegos, dando y dando.
       </p>
-      <div style="background:#202c33; padding:10px 12px; border-radius:10px; font-size:0.86rem; line-height:1.5; margin-bottom:14px;">
-        <div>• <strong>Imagen:</strong> no se muestra cara ni parte delantera; solo parte trasera.</div>
-        <div>• <strong>Audio:</strong> desactivado en Sofi; solo escuchar y seguir indicaciones (dinámica sumisa).</div>
-        <div>• <strong>Estilo:</strong> vestida de chica, ropa sexy/ajustada o sin ropa con juguetes, según lo pidas dentro de estos límites.</div>
+      <div id="pass-prices-box" style="background:#202c33; padding:11px 13px; border-radius:10px; font-size:0.87rem; line-height:1.55; margin-bottom:12px;"></div>
+      <div style="background:#162127; padding:10px 12px; border-radius:10px; font-size:0.83rem; line-height:1.45; margin-bottom:14px; color:#cbd5e1;">
+        <strong>Normas para el usuario:</strong> solo parte trasera (sin cara ni frente), audio de Sofi desactivado para seguir indicaciones, sin exigir fuera de lo acordado.
       </div>
       <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
-        <button class="btn" onclick="abrirPasarela5Min()">Ir a pasarela de pago</button>
-        <button class="btn" style="background:#0f766e;" onclick="solicitarPase5MinEnChat()">Avisar en chat privado</button>
+        <button class="btn" onclick="abrirPasarela('5m')">Pagar pase 5 min</button>
+        <button class="btn" style="background:#0284c7;" onclick="abrirPasarela('10m')">Pagar pase 10 min</button>
+        <button class="btn" style="background:#0f766e;" onclick="solicitarPaseEnChat()">Avisar en chat</button>
         <button class="btn" style="background:#374151;" onclick="cerrarModal5Min()">Cerrar</button>
       </div>
     </div>
@@ -218,8 +233,16 @@
     const ZEGO_APP_ID = 786374037;
     const ZEGO_SERVER_SECRET = "9866e034acd7602c3d823f658d8e44ad";
 
-    // Pega aquí tu enlace de checkout / pasarela (por ejemplo Paddle) cuando lo tengas listo
+    // Pega aquí tus enlaces de checkout (ej. Paddle) cuando los tengas listos
     const PADDLE_5MIN_URL = "";
+    const PADDLE_10MIN_URL = "";
+
+    const PRECIOS_PASES = {
+      std5: 20,
+      std10: 35,
+      col5: 15,
+      col10: 27
+    };
 
     const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -250,6 +273,19 @@
     let activePrivateRoomId = "";
     let activePrivatePeerId = "";
     let rejectedRoomId = "";
+
+    function esUsuarioColombia() {
+      return String(currentProfile?.pais || "").trim().toLowerCase() === "colombia";
+    }
+
+    function abrirPerfilSofi() {
+      if (currentProfile?.rol === "admin") return;
+      document.getElementById("sofi-profile-modal")?.classList.remove("hidden");
+    }
+
+    function cerrarPerfilSofi() {
+      document.getElementById("sofi-profile-modal")?.classList.add("hidden");
+    }
 
     function getChatModeStorageKey(uid = currentUser?.id) {
       return `sofi_chat_mode_${uid || "anon"}`;
@@ -282,8 +318,36 @@
       } catch (e) {}
     }
 
+    function renderPreciosPases() {
+      const esCol = esUsuarioColombia();
+      const p5 = esCol ? PRECIOS_PASES.col5 : PRECIOS_PASES.std5;
+      const p10 = esCol ? PRECIOS_PASES.col10 : PRECIOS_PASES.std10;
+
+      const trustEl = document.getElementById("pass-trust-note");
+      const boxEl = document.getElementById("pass-prices-box");
+
+      if (trustEl) {
+        trustEl.textContent = esCol
+          ? "🇨🇴 Descuento exclusivo Colombia activo: trato serio, directo y garantizado (sin robos ni juegos, dando y dando)."
+          : "Previa real de 10s. Trato serio, directo y garantizado: sin robos ni juegos, dando y dando.";
+      }
+
+      if (boxEl) {
+        boxEl.innerHTML = esCol
+          ? `
+            <div>• <strong>Pase 5 min:</strong> <span style="color:#34d399;font-weight:700;">${p5} USD</span> <s style="color:#94a3b8;">${PRECIOS_PASES.std5} USD</s></div>
+            <div>• <strong>Pase 10 min:</strong> <span style="color:#34d399;font-weight:700;">${p10} USD</span> <s style="color:#94a3b8;">${PRECIOS_PASES.std10} USD</s></div>
+          `
+          : `
+            <div>• <strong>Pase 5 min:</strong> <span style="color:#34d399;font-weight:700;">${p5} USD</span></div>
+            <div>• <strong>Pase 10 min:</strong> <span style="color:#34d399;font-weight:700;">${p10} USD</span></div>
+          `;
+      }
+    }
+
     function abrirOpcion5Min() {
       if (currentProfile?.rol === "admin") return;
+      renderPreciosPases();
       document.getElementById("vip-5min-modal")?.classList.remove("hidden");
     }
 
@@ -291,23 +355,29 @@
       document.getElementById("vip-5min-modal")?.classList.add("hidden");
     }
 
-    function abrirPasarela5Min() {
+    function abrirPasarela(plan = "5m") {
       if (currentProfile?.rol === "admin") return;
-      if (PADDLE_5MIN_URL && PADDLE_5MIN_URL.trim().length > 0) {
-        window.open(PADDLE_5MIN_URL.trim(), "_blank", "noopener,noreferrer");
+      const url = plan === "10m" ? PADDLE_10MIN_URL : PADDLE_5MIN_URL;
+      if (url && url.trim().length > 0) {
+        window.open(url.trim(), "_blank", "noopener,noreferrer");
         return;
       }
-      solicitarPase5MinEnChat();
+      solicitarPaseEnChat(plan);
     }
 
-    async function solicitarPase5MinEnChat() {
+    async function solicitarPaseEnChat(plan = "5m") {
       cerrarModal5Min();
       if (chatMode !== "private") {
         await cambiarModoChat("private");
       }
+      const esCol = esUsuarioColombia();
+      const textoPlan = plan === "10m"
+        ? `pase de 10 min (${esCol ? PRECIOS_PASES.col10 : PRECIOS_PASES.std10} USD)`
+        : `pase de 5 min (${esCol ? PRECIOS_PASES.col5 : PRECIOS_PASES.std5} USD)`;
+
       const input = document.getElementById("msg-input");
       if (input) {
-        input.value = "Hola Sofi, quiero el pase de 5 min por pasarela y acepto tus políticas (solo parte trasera, audio desactivado).";
+        input.value = `Hola Sofi, quiero el ${textoPlan} y acepto las normas (solo parte trasera, audio desactivado).`;
         input.focus();
       }
     }
@@ -814,17 +884,19 @@
     function actualizarUIEmision() {
       const btnVid = document.getElementById("btn-video");
       const btn5Min = document.getElementById("btn-5min");
+      const btnSofiInfo = document.getElementById("btn-sofi-info");
       const esAdmin = currentProfile?.rol === "admin";
       const esPrivado = chatMode === "private";
       const peerId = obtenerDestinatarioPrivadoId();
       const tieneDestinoPrivado = Boolean(peerId);
 
-      // Opción 5 min: SOLO visible para usuarios normales (nunca para Sofi)
       if (btn5Min) {
         btn5Min.classList.toggle("hidden", esAdmin);
       }
+      if (btnSofiInfo) {
+        btnSofiInfo.classList.toggle("hidden", esAdmin);
+      }
 
-      // Botón Video 10s: SOLO para Sofi en chat privado, deshabilitado si ya llamó a ese usuario o está en llamada
       if (btnVid) {
         if (esAdmin && appConfig.video_activa && esPrivado && tieneDestinoPrivado) {
           btnVid.classList.remove("hidden");
