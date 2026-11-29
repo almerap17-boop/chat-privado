@@ -133,7 +133,7 @@
     <div id="typing-indicator"></div>
 
     <div class="chat-bar">
-      <label class="photo-label" title="Enviar foto de vista única">
+      <label class="photo-label" title="Enviar foto de vista única" onclick="prepararEnvioFotoPrivada()">
         🔥 Foto 1x
         <input type="file" id="foto-input" accept="image/*" class="hidden" onchange="enviarFotoUnica(event)" />
       </label>
@@ -781,7 +781,7 @@
           return;
         }
         if (data) {
-          if (chatMode === "private") {
+          if (chatMode === "private" && coincideConversacionPrivada(data)) {
             renderMensajePrivado(data);
           }
           await broadcastNewMessage(data, true);
@@ -813,11 +813,24 @@
       }
     }
 
+    function prepararEnvioFotoPrivada() {
+      const pillPrivate = document.getElementById("pill-private");
+      const peerSelect = document.getElementById("private-peer-select");
+      if (pillPrivate?.classList.contains("active")) {
+        chatMode = "private";
+        if (currentProfile?.rol === "admin" && peerSelect?.value) {
+          selectedPrivatePeerId = peerSelect.value;
+        }
+        guardarPantallaActual();
+      }
+    }
+
     async function enviarFotoUnica(event) {
       const file = event.target.files[0];
       event.target.value = "";
       if (!file || !currentUser) return;
 
+      prepararEnvioFotoPrivada();
       const esModoPrivado = chatMode === "private";
       let peerId = "";
 
@@ -828,7 +841,7 @@
           peerId = obtenerDestinatarioPrivadoId();
         }
         if (!peerId) {
-          alert("Selecciona o abre primero el chat privado 1 a 1 antes de enviar una foto privada.");
+          alert("Selecciona primero un miembro en Chats privados 1 a 1 antes de enviar una foto privada.");
           return;
         }
       }
@@ -950,62 +963,6 @@
           try {
             await sb.storage.from("vista-unica").remove([fotoPath]);
           } catch (e) {}
-        }
-      };
-
-      activePhotoDestroy = cerrarVista;
-      window.addEventListener("mouseup", cerrarVista, { once: true });
-      window.addEventListener("touchend", cerrarVista, { once: true });
-      window.addEventListener("touchcancel", cerrarVista, { once: true });
-      window.addEventListener("blur", cerrarVista, { once: true });
-    }
-
-    async function abrirFotoPrivadaUnica(ev, msgId, remitenteId, fotoPath) {
-      if (ev) ev.preventDefault();
-      if (activePhotoDestroy) return;
-      if (!currentUser || remitenteId === currentUser.id) return;
-
-      if (hasViewedPhoto(msgId, true)) {
-        alert("Ya viste esta foto privada de vista única.");
-        return;
-      }
-
-      let presionado = true;
-      const liberarAntes = () => { presionado = false; };
-      window.addEventListener("mouseup", liberarAntes, { once: true });
-      window.addEventListener("touchend", liberarAntes, { once: true });
-      window.addEventListener("touchcancel", liberarAntes, { once: true });
-
-      const { data, error } = await sb.storage.from("vista-unica").createSignedUrl(fotoPath, 60);
-
-      window.removeEventListener("mouseup", liberarAntes);
-      window.removeEventListener("touchend", liberarAntes);
-      window.removeEventListener("touchcancel", liberarAntes);
-
-      if (error || !data?.signedUrl) {
-        alert("Esta foto privada ya no está disponible.");
-        return;
-      }
-      if (!presionado) return;
-
-      const overlay = document.getElementById("viewer-overlay");
-      const img = document.getElementById("viewer-img");
-      img.src = data.signedUrl;
-      overlay.classList.remove("hidden");
-
-      const cerrarVista = () => {
-        if (!activePhotoDestroy) return;
-        activePhotoDestroy = null;
-        overlay.classList.add("hidden");
-        img.src = "";
-
-        markPhotoViewed(msgId, true);
-        const btn = document.getElementById("ponce-" + msgId);
-        if (btn) {
-          btn.classList.add("viewed");
-          btn.onmousedown = null;
-          btn.ontouchstart = null;
-          btn.textContent = "✓ Foto privada 1x abierta";
         }
       };
 
