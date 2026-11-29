@@ -429,7 +429,9 @@
         }
       } else {
         finalizarVideo();
-        await desconectarTiempoReal();
+        if (typeof desconectarTiempoReal === "function") {
+          await desconectarTiempoReal();
+        }
         currentUser = null;
         currentProfile = null;
         document.getElementById("auth-screen").classList.remove("hidden");
@@ -478,7 +480,11 @@
           await cargarMensajes();
         }
 
-        await suscribirTiempoReal();
+        if (typeof suscribirTiempoReal === "function") {
+          await suscribirTiempoReal();
+        }
+      } catch (err) {
+        console.error("Error cargando sesión:", err);
       } finally {
         isLoadingSession = false;
       }
@@ -746,73 +752,82 @@
     }
 
     async function enviarMensaje() {
-      const input = document.getElementById("msg-input");
-      const texto = input.value.trim();
-      if (!texto || !currentUser) return;
+      try {
+        const input = document.getElementById("msg-input");
+        const texto = input.value.trim();
+        if (!texto || !currentUser) return;
 
-      const esModoPrivado = chatMode === "private";
+        const esModoPrivado = chatMode === "private";
 
-      if (esModoPrivado) {
-        let peerId = obtenerDestinatarioPrivadoId();
-        if (!peerId && currentProfile?.rol !== "admin") {
-          await cargarSofiYContactos();
-          peerId = obtenerDestinatarioPrivadoId();
-        }
-        if (!peerId) {
-          alert("No se pudo identificar el destino del chat privado. Selecciona un miembro o intenta de nuevo.");
+        if (esModoPrivado) {
+          let peerId = obtenerDestinatarioPrivadoId();
+          if (!peerId && currentProfile?.rol !== "admin") {
+            await cargarSofiYContactos();
+            peerId = obtenerDestinatarioPrivadoId();
+          }
+          if (!peerId) {
+            alert("No se pudo identificar el destino del chat privado. Selecciona un miembro o intenta de nuevo.");
+            return;
+          }
+
+          input.value = "";
+          if (typingStopTimeout) clearTimeout(typingStopTimeout);
+          if (typeof emitActivity === "function") emitActivity(null);
+
+          const { data, error } = await sb
+            .from("mensajes_privados")
+            .insert({
+              remitente_id: currentUser.id,
+              destinatario_id: peerId,
+              contenido: texto,
+              vista_unica: false
+            })
+            .select("*")
+            .single();
+
+          if (error) {
+            alert("Error enviando mensaje privado: " + error.message);
+            input.value = texto;
+            return;
+          }
+          if (data) {
+            if (chatMode === "private" && coincideConversacionPrivada(data)) {
+              renderMensajePrivado(data);
+            }
+            if (typeof broadcastNewMessage === "function") {
+              await broadcastNewMessage(data, true).catch(() => {});
+            }
+          }
           return;
         }
 
         input.value = "";
         if (typingStopTimeout) clearTimeout(typingStopTimeout);
-        emitActivity(null);
+        if (typeof emitActivity === "function") emitActivity(null);
 
         const { data, error } = await sb
-          .from("mensajes_privados")
-          .insert({
-            remitente_id: currentUser.id,
-            destinatario_id: peerId,
-            contenido: texto,
-            vista_unica: false
-          })
-          .select("*")
+          .from("mensajes")
+          .insert({ autor_id: currentUser.id, contenido: texto, vista_unica: false })
+          .select("*, perfiles(nombre, primer_apellido, pais, ciudad)")
           .single();
 
         if (error) {
-          alert("Error enviando mensaje privado: " + error.message);
+          alert("Error enviando mensaje: " + error.message);
           input.value = texto;
           return;
         }
+
         if (data) {
-          if (chatMode === "private" && coincideConversacionPrivada(data)) {
-            renderMensajePrivado(data);
+          if (chatMode === "group") {
+            renderMensaje(data);
           }
-          await broadcastNewMessage(data, true);
+          if (typeof broadcastNewMessage === "function") {
+            await broadcastNewMessage(data, false).catch(() => {});
+          }
         }
-        return;
-      }
-
-      input.value = "";
-      if (typingStopTimeout) clearTimeout(typingStopTimeout);
-      emitActivity(null);
-
-      const { data, error } = await sb
-        .from("mensajes")
-        .insert({ autor_id: currentUser.id, contenido: texto, vista_unica: false })
-        .select("*, perfiles(nombre, primer_apellido, pais, ciudad)")
-        .single();
-
-      if (error) {
-        alert("Error enviando mensaje: " + error.message);
-        input.value = texto;
-        return;
-      }
-
-      if (data) {
-        if (chatMode === "group") {
-          renderMensaje(data);
-        }
-        await broadcastNewMessage(data, false);
+      } catch (err) {
+        console.error("Error enviando mensaje:", err);
+        alert("No se pudo enviar el mensaje: " + (err?.message || err));
       }
     }
 
@@ -832,7 +847,7 @@
       }
     }
 
-   async function enviarFotoUnica(event) {
+    async function enviarFotoUnica(event) {
       const inputEl = event?.target || document.getElementById("foto-input");
       const file = inputEl?.files?.[0];
       if (!file || !currentUser) return;
@@ -854,7 +869,7 @@
           return;
         }
 
-        notifyPhotoUploading(true);
+        if (typeof notifyPhotoUploading === "function") notifyPhotoUploading(true);
         try {
           const rawExt = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
           const ext = rawExt || "jpg";
@@ -887,7 +902,7 @@
 
           if (insErr) {
             console.error("Error insert mensajes_privados:", insErr);
-            await sb.storage.from("vista-unica").remove([filePath]);
+            await sb.storage.from("vista-unica").remove([filePath]).catch(() => {});
             alert("Error guardando foto privada: " + insErr.message);
             return;
           }
@@ -897,14 +912,14 @@
               renderMensajePrivado(data);
             }
             if (typeof broadcastNewMessage === "function") {
-              await broadcastNewMessage(data, true);
+              await broadcastNewMessage(data, true).catch(() => {});
             }
           }
         } catch (err) {
           console.error("Excepción enviando foto privada:", err);
           alert("Ocurrió un error al enviar la foto privada: " + (err?.message || err));
         } finally {
-          notifyPhotoUploading(false);
+          if (typeof notifyPhotoUploading === "function") notifyPhotoUploading(false);
         }
         return;
       }
@@ -914,7 +929,7 @@
         return;
       }
 
-      notifyPhotoUploading(true);
+      if (typeof notifyPhotoUploading === "function") notifyPhotoUploading(true);
       try {
         const rawExt = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
         const ext = rawExt || "jpg";
@@ -946,7 +961,7 @@
 
         if (pubErr) {
           console.error("Error insert mensajes:", pubErr);
-          await sb.storage.from("vista-unica").remove([filePath]);
+          await sb.storage.from("vista-unica").remove([filePath]).catch(() => {});
           alert("Error enviando foto a la sala general: " + pubErr.message);
           return;
         }
@@ -956,14 +971,14 @@
             renderMensaje(data);
           }
           if (typeof broadcastNewMessage === "function") {
-            await broadcastNewMessage(data, false);
+            await broadcastNewMessage(data, false).catch(() => {});
           }
         }
       } catch (err) {
         console.error("Excepción enviando foto general:", err);
         alert("Ocurrió un error al enviar la foto: " + (err?.message || err));
       } finally {
-        notifyPhotoUploading(false);
+        if (typeof notifyPhotoUploading === "function") notifyPhotoUploading(false);
       }
     }
 
@@ -1146,79 +1161,89 @@
     }
 
     async function iniciarVideo10s() {
-      if (sofiEnLlamada && currentProfile?.rol !== "admin") {
-        actualizarAvisoSofiEnLlamada();
-        alert("Sofi está en videollamada en este momento.");
-        return;
-      }
-      if (!ZEGO_APP_ID || !ZEGO_SERVER_SECRET) {
-        alert("Falta configurar ZEGO_APP_ID y ZEGO_SERVER_SECRET en el código para abrir la cámara en vivo.");
-        return;
-      }
-      if (!currentUser || !currentProfile) {
-        alert("Espera a que cargue tu sesión antes de iniciar la videollamada.");
-        return;
-      }
-
-      const sdkListo = await esperarZegoSDK(4000);
-      if (!sdkListo || !window.ZegoUIKitPrebuilt) {
-        alert("No se pudo cargar el kit de videollamada desde la red. Revisa tu conexión o bloqueadores de anuncios.");
-        return;
-      }
-
-      finalizarVideo();
-
-      const modal = document.getElementById("video-modal");
-      const container = document.getElementById("zego-container");
-      modal.classList.remove("hidden");
-      container.innerHTML = '<div id="zego-player" style="width:100%;height:100%;"></div>';
-
-      if (currentProfile?.rol === "admin") {
-        sofiEnLlamada = true;
-        actualizarAvisoSofiEnLlamada();
-      }
-
-      let restantes = appConfig.video_duracion_seg || 10;
-      document.getElementById("video-timer").textContent = `Tiempo restante: ${restantes}s`;
-
-      const safeUserId = String(currentUser.id).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24) || "user_1";
-      const safeUserName = `${currentProfile.nombre} ${currentProfile.primer_apellido}`.trim() || "Miembro";
-
-      videoStartTimeout = setTimeout(() => {
-        const playerEl = document.getElementById("zego-player");
-        if (!playerEl || modal.classList.contains("hidden")) return;
-
-        try {
-          const kitToken = ZegoUIKitPrebuilt.generateKitTokenForTest(
-            Number(ZEGO_APP_ID),
-            ZEGO_SERVER_SECRET,
-            "sala_privada_10s",
-            safeUserId,
-            safeUserName
-          );
-          zegoInstance = ZegoUIKitPrebuilt.create(kitToken);
-          zegoInstance.joinRoom({
-            container: playerEl,
-            scenario: { mode: ZegoUIKitPrebuilt.GroupCall },
-            showPreJoinView: false,
-            turnOnCameraWhenJoining: true,
-            turnOnMicrophoneWhenJoining: true
-          });
-
-          videoInterval = setInterval(() => {
-            restantes--;
-            document.getElementById("video-timer").textContent = `Tiempo restante: ${Math.max(restantes, 0)}s`;
-            if (restantes <= 0) finalizarVideo();
-          }, 1000);
-        } catch (err) {
-          console.error("Error iniciando ZegoCloud:", err);
-          alert("No se pudo iniciar la videollamada: " + (err?.message || err));
-          finalizarVideo();
+      try {
+        if (sofiEnLlamada && currentProfile?.rol !== "admin") {
+          actualizarAvisoSofiEnLlamada();
+          alert("Sofi está en videollamada en este momento.");
+          return;
         }
-      }, 150);
+        if (!ZEGO_APP_ID || !ZEGO_SERVER_SECRET) {
+          alert("Falta configurar ZEGO_APP_ID y ZEGO_SERVER_SECRET en el código para abrir la cámara en vivo.");
+          return;
+        }
+        if (!currentUser || !currentProfile) {
+          alert("Espera a que cargue tu sesión antes de iniciar la videollamada.");
+          return;
+        }
+
+        const sdkListo = await esperarZegoSDK(4000);
+        if (!sdkListo || !window.ZegoUIKitPrebuilt) {
+          alert("No se pudo cargar el kit de videollamada desde la red. Revisa tu conexión o bloqueadores de anuncios.");
+          return;
+        }
+
+        finalizarVideo(true);
+
+        const modal = document.getElementById("video-modal");
+        const container = document.getElementById("zego-container");
+        if (!modal || !container) return;
+
+        modal.classList.remove("hidden");
+        container.innerHTML = '<div id="zego-player" style="width:100%;height:100%;"></div>';
+
+        if (currentProfile?.rol === "admin") {
+          sofiEnLlamada = true;
+          actualizarAvisoSofiEnLlamada();
+        }
+
+        let restantes = appConfig.video_duracion_seg || 10;
+        const timerEl = document.getElementById("video-timer");
+        if (timerEl) timerEl.textContent = `Tiempo restante: ${restantes}s`;
+
+        const safeUserId = String(currentUser.id).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24) || "user_1";
+        const safeUserName = `${currentProfile.nombre} ${currentProfile.primer_apellido}`.trim() || "Miembro";
+
+        videoStartTimeout = setTimeout(() => {
+          try {
+            const playerEl = document.getElementById("zego-player");
+            const modalNow = document.getElementById("video-modal");
+            if (!playerEl || !modalNow || modalNow.classList.contains("hidden")) return;
+
+            const kitToken = ZegoUIKitPrebuilt.generateKitTokenForTest(
+              Number(ZEGO_APP_ID),
+              ZEGO_SERVER_SECRET,
+              "sala_privada_10s",
+              safeUserId,
+              safeUserName
+            );
+            zegoInstance = ZegoUIKitPrebuilt.create(kitToken);
+            zegoInstance.joinRoom({
+              container: playerEl,
+              scenario: { mode: ZegoUIKitPrebuilt.GroupCall },
+              showPreJoinView: false,
+              turnOnCameraWhenJoining: true,
+              turnOnMicrophoneWhenJoining: true
+            });
+
+            videoInterval = setInterval(() => {
+              restantes--;
+              const tEl = document.getElementById("video-timer");
+              if (tEl) tEl.textContent = `Tiempo restante: ${Math.max(restantes, 0)}s`;
+              if (restantes <= 0) finalizarVideo();
+            }, 1000);
+          } catch (err) {
+            console.error("Error iniciando ZegoCloud:", err);
+            alert("No se pudo iniciar la videollamada: " + (err?.message || err));
+            finalizarVideo();
+          }
+        }, 200);
+      } catch (err) {
+        console.error("Error en iniciarVideo10s:", err);
+        finalizarVideo();
+      }
     }
 
-    function finalizarVideo() {
+    function finalizarVideo(keepModalOpen = false) {
       if (videoStartTimeout) {
         clearTimeout(videoStartTimeout);
         videoStartTimeout = null;
@@ -1229,7 +1254,9 @@
       }
       if (zegoInstance) {
         try {
-          if (typeof zegoInstance.leaveRoom === "function") {
+          if (typeof zegoInstance.destroy === "function") {
+            zegoInstance.destroy();
+          } else if (typeof zegoInstance.leaveRoom === "function") {
             zegoInstance.leaveRoom();
           }
         } catch (e) {}
@@ -1242,12 +1269,14 @@
       const container = document.getElementById("zego-container");
       if (container) container.innerHTML = '<div id="zego-player" style="width:100%;height:100%;"></div>';
       const modal = document.getElementById("video-modal");
-      if (modal) modal.classList.add("hidden");
+      if (modal && !keepModalOpen) modal.classList.add("hidden");
     }
 
     async function cerrarSesion() {
       finalizarVideo();
-      await desconectarTiempoReal();
+      if (typeof desconectarTiempoReal === "function") {
+        await desconectarTiempoReal();
+      }
       await sb.auth.signOut();
     }
 
