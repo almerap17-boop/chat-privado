@@ -315,28 +315,48 @@
       } catch (e) {}
     }
 
+    let zegoIntentosRespaldo = 0;
+    let zegoIntentosRespaldo = 0;
+
     function cargarZegoRespaldo() {
-      if (zegoRespaldoCargado || window.ZegoUIKitPrebuilt) return;
-      zegoRespaldoCargado = true;
+      if (window.ZegoUIKitPrebuilt) return;
+      const urls = [
+        "https://cdn.jsdelivr.net/npm/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js",
+        "https://unpkg.com/@zegocloud/zego-uikit-prebuilt@2.15.0/zego-uikit-prebuilt.js",
+        "https://cdn.jsdelivr.net/npm/@zegocloud/zego-uikit-prebuilt@2.15.0/zego-uikit-prebuilt.js"
+      ];
+      if (zegoIntentosRespaldo >= urls.length) return;
+      const nextUrl = urls[zegoIntentosRespaldo++];
       const s = document.createElement("script");
-      s.src = "https://cdn.jsdelivr.net/npm/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js";
+      s.src = nextUrl;
+      s.async = true;
+      s.onerror = () => {
+        if (!window.ZegoUIKitPrebuilt) cargarZegoRespaldo();
+      };
       document.head.appendChild(s);
     }
 
-    function esperarZegoSDK(maxMs = 4000) {
+    function esperarZegoSDK(maxMs = 10000) {
       return new Promise((resolve) => {
         if (window.ZegoUIKitPrebuilt) return resolve(true);
         cargarZegoRespaldo();
         const inicio = Date.now();
+        let ultimoReintento = inicio;
         const timer = setInterval(() => {
           if (window.ZegoUIKitPrebuilt) {
             clearInterval(timer);
             resolve(true);
-          } else if (Date.now() - inicio >= maxMs) {
-            clearInterval(timer);
-            resolve(false);
+            return;
           }
-        }, 150);
+          if (Date.now() - ultimoReintento >= 2500) {
+            ultimoReintento = Date.now();
+            cargarZegoRespaldo();
+          }
+          if (Date.now() - inicio >= maxMs) {
+            clearInterval(timer);
+            resolve(Boolean(window.ZegoUIKitPrebuilt));
+          }
+        }, 200);
       });
     }
 
@@ -1110,7 +1130,7 @@
       if (invModal) invModal.classList.add("hidden");
       actualizarAvisoSofiEnLlamada();
 
-      const sdkListo = await esperarZegoSDK(4000);
+      const sdkListo = await esperarZegoSDK(10000);
       if (!sdkListo || !window.ZegoUIKitPrebuilt) {
         alert("No se pudo cargar el kit de videollamada desde la red.");
         return;
