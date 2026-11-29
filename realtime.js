@@ -32,7 +32,6 @@ function renderActivityIndicator() {
   const modeNow = getCurrentChatMode();
   const peerIdNow = getActivePrivatePeerId();
 
-  // Si el usuario actual está subiendo una foto en privado, se muestra en su propio indicador
   if (isPhotoUploading && modeNow === "private" && peerIdNow) {
     setTypingIndicatorText("Enviando foto...");
     return;
@@ -55,7 +54,6 @@ function renderActivityIndicator() {
         typingNames.push(info.name);
       }
     } else if (modeNow === "private") {
-      // Solo se muestra actividad privada si proviene del interlocutor activo y va dirigida a mí
       if (
         scope === "private" &&
         peerIdNow &&
@@ -134,7 +132,6 @@ function notifyTyping() {
 }
 
 function notifyPhotoUploading(uploading, targetPeerId = null) {
-  // Las fotos solo existen en chats privados
   if (getCurrentChatMode() !== "private" && uploading) return;
 
   isPhotoUploading = Boolean(uploading);
@@ -169,6 +166,23 @@ async function broadcastNewMessage(msgData, isPrivate = false) {
     event: eventName,
     payload: msgData
   }).catch(() => {});
+}
+
+async function manejarMensajePrivadoEntrante(msg) {
+  if (!msg || !currentUser) return;
+  const participa =
+    msg.remitente_id === currentUser.id ||
+    msg.destinatario_id === currentUser.id;
+  if (!participa) return;
+
+  remoteTypingMap.delete(msg.remitente_id);
+  renderActivityIndicator();
+
+  if (getCurrentChatMode() === "private" && typeof coincideConversacionPrivada === "function") {
+    if (coincideConversacionPrivada(msg) && typeof renderMensajePrivado === "function") {
+      renderMensajePrivado(msg);
+    }
+  }
 }
 
 async function desconectarTiempoReal() {
@@ -219,20 +233,7 @@ async function suscribirTiempoReal() {
       }
     })
     .on("broadcast", { event: "new_private_message" }, async ({ payload }) => {
-      if (!payload?.id || !currentUser) return;
-      remoteTypingMap.delete(payload.remitente_id);
-      renderActivityIndicator();
-
-      const participa =
-        payload.remitente_id === currentUser.id ||
-        payload.destinatario_id === currentUser.id;
-      if (!participa) return;
-
-      if (getCurrentChatMode() === "private" && typeof coincideConversacionPrivada === "function") {
-        if (coincideConversacionPrivada(payload) && typeof renderMensajePrivado === "function") {
-          renderMensajePrivado(payload);
-        }
-      }
+      await manejarMensajePrivadoEntrante(payload);
     })
     .on("broadcast", { event: "activity" }, ({ payload }) => {
       if (!payload?.user_id || payload.user_id === currentUser.id) return;
@@ -282,20 +283,7 @@ async function suscribirTiempoReal() {
       "postgres_changes",
       { event: "INSERT", schema: "public", table: "mensajes_privados" },
       async (payload) => {
-        const row = payload?.new;
-        if (!row?.id || !currentUser) return;
-        remoteTypingMap.delete(row.remitente_id);
-        renderActivityIndicator();
-
-        if (document.getElementById("pmsg-" + row.id)) return;
-        const participa = row.remitente_id === currentUser.id || row.destinatario_id === currentUser.id;
-        if (!participa) return;
-
-        if (getCurrentChatMode() === "private" && typeof coincideConversacionPrivada === "function") {
-          if (coincideConversacionPrivada(row) && typeof renderMensajePrivado === "function") {
-            renderMensajePrivado(row);
-          }
-        }
+        await manejarMensajePrivadoEntrante(payload?.new);
       }
     )
     .on(
