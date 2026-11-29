@@ -813,12 +813,17 @@
       }
     }
 
-    function prepararEnvioFotoPrivada() {
+    function esChatPrivadoActivo() {
       const pillPrivate = document.getElementById("pill-private");
+      const estaMarcadaPrivada = Boolean(pillPrivate && pillPrivate.classList.contains("active"));
+      return chatMode === "private" || estaMarcadaPrivada;
+    }
+
+    function prepararEnvioFotoPrivada() {
       const peerSelect = document.getElementById("private-peer-select");
-      if (pillPrivate?.classList.contains("active")) {
+      if (esChatPrivadoActivo()) {
         chatMode = "private";
-        if (currentProfile?.rol === "admin" && peerSelect?.value) {
+        if (currentProfile?.rol === "admin" && peerSelect && peerSelect.value) {
           selectedPrivatePeerId = peerSelect.value;
         }
         guardarPantallaActual();
@@ -831,34 +836,30 @@
       if (!file || !currentUser) return;
 
       prepararEnvioFotoPrivada();
-      const esModoPrivado = chatMode === "private";
-      let peerId = "";
+      const enviarComoPrivado = esChatPrivadoActivo();
 
-      if (esModoPrivado) {
-        peerId = obtenerDestinatarioPrivadoId();
+      if (enviarComoPrivado) {
+        let peerId = obtenerDestinatarioPrivadoId();
         if (!peerId && currentProfile?.rol !== "admin") {
           await cargarSofiYContactos();
           peerId = obtenerDestinatarioPrivadoId();
         }
         if (!peerId) {
-          alert("Selecciona primero un miembro en Chats privados 1 a 1 antes de enviar una foto privada.");
-          return;
-        }
-      }
-
-      notifyPhotoUploading(true);
-      try {
-        const ext = file.name.split(".").pop() || "jpg";
-        const carpeta = esModoPrivado ? `privados/${currentUser.id}` : `general/${currentUser.id}`;
-        const filePath = `${carpeta}/${Date.now()}.${ext}`;
-
-        const { error: upErr } = await sb.storage.from("vista-unica").upload(filePath, file);
-        if (upErr) {
-          alert("Error subiendo foto: " + upErr.message);
+          alert("Envío cancelado por seguridad: selecciona primero un miembro en Chats privados 1 a 1 para que la foto no se envíe a la sala general.");
           return;
         }
 
-        if (esModoPrivado) {
+        notifyPhotoUploading(true);
+        try {
+          const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
+          const filePath = `privados/${currentUser.id}/${Date.now()}.${ext}`;
+
+          const { error: upErr } = await sb.storage.from("vista-unica").upload(filePath, file);
+          if (upErr) {
+            alert("Error subiendo foto privada: " + upErr.message);
+            return;
+          }
+
           const { data, error: insErr } = await sb
             .from("mensajes_privados")
             .insert({
@@ -875,12 +876,32 @@
             alert("Error guardando foto privada: " + insErr.message);
             return;
           }
+
           if (data) {
             if (chatMode === "private" && coincideConversacionPrivada(data)) {
               renderMensajePrivado(data);
             }
             await broadcastNewMessage(data, true);
           }
+        } finally {
+          notifyPhotoUploading(false);
+        }
+        return;
+      }
+
+      if (chatMode !== "group") {
+        alert("Envío cancelado: el modo de chat no está en Sala general.");
+        return;
+      }
+
+      notifyPhotoUploading(true);
+      try {
+        const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
+        const filePath = `general/${currentUser.id}/${Date.now()}.${ext}`;
+
+        const { error: upErr } = await sb.storage.from("vista-unica").upload(filePath, file);
+        if (upErr) {
+          alert("Error subiendo foto: " + upErr.message);
           return;
         }
 
