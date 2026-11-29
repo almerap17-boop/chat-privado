@@ -1468,6 +1468,3 @@ async function suscribirTiempoReal() {
   </script>
 </body>
 </html>
-```[cite: 19]
-
-Sube ambos archivos (`index.html` y `realtime.js`) a tu repositorio, espera el despliegue en Vercel y recarga con `Ctrl + F5`. Si necesitas revisar algo más en estos archivos, dime y lo ajustamos.
