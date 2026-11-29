@@ -272,25 +272,26 @@
       box.classList.remove("hidden");
     }
 
-    function getViewedPhotosKey() {
-      return `sofi_viewed_1x_${currentUser?.id || "anon"}`;
+    function getViewedPhotosKey(isPrivate = false) {
+      const prefix = isPrivate ? "sofi_viewed_priv_1x_" : "sofi_viewed_1x_";
+      return `${prefix}${currentUser?.id || "anon"}`;
     }
 
-    function hasViewedPhoto(msgId) {
+    function hasViewedPhoto(msgId, isPrivate = false) {
       try {
-        const list = JSON.parse(localStorage.getItem(getViewedPhotosKey()) || "[]");
+        const list = JSON.parse(localStorage.getItem(getViewedPhotosKey(isPrivate)) || "[]");
         return list.includes(Number(msgId));
       } catch (e) {
         return false;
       }
     }
 
-    function markPhotoViewed(msgId) {
+    function markPhotoViewed(msgId, isPrivate = false) {
       try {
-        const list = JSON.parse(localStorage.getItem(getViewedPhotosKey()) || "[]");
+        const list = JSON.parse(localStorage.getItem(getViewedPhotosKey(isPrivate)) || "[]");
         if (!list.includes(Number(msgId))) {
           list.push(Number(msgId));
-          localStorage.setItem(getViewedPhotosKey(), JSON.stringify(list));
+          localStorage.setItem(getViewedPhotosKey(isPrivate), JSON.stringify(list));
         }
       } catch (e) {}
     }
@@ -434,7 +435,7 @@
       }
     });
 
-  async function cargarSesion(user) {
+    async function cargarSesion(user) {
       if (isLoadingSession) return;
       isLoadingSession = true;
       try {
@@ -481,7 +482,7 @@
       }
     }
 
-   async function cargarSofiYContactos() {
+    async function cargarSofiYContactos() {
       const { data: admins } = await sb
         .from("perfiles")
         .select("id, nombre, primer_apellido, rol")
@@ -627,9 +628,28 @@
       const autor = esMio ? "Tú" : (currentProfile?.rol === "admin" ? "Miembro" : "Sofi");
       const hora = new Date(m.creado_en || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
+      let cuerpo = "";
+      if (m.vista_unica && m.foto_path) {
+        if (esMio) {
+          cuerpo = `<div id="ponce-${m.id}" class="once-btn viewed">🔥 Foto privada 1x enviada (no visible para ti)</div>`;
+        } else if (hasViewedPhoto(m.id, true)) {
+          cuerpo = `<div id="ponce-${m.id}" class="once-btn viewed">✓ Foto privada 1x abierta</div>`;
+        } else {
+          cuerpo = `
+            <div id="ponce-${m.id}" class="once-btn"
+              oncontextmenu="return false"
+              onmousedown="abrirFotoPrivadaUnica(event, ${m.id}, '${m.remitente_id}', '${m.foto_path}')"
+              ontouchstart="abrirFotoPrivadaUnica(event, ${m.id}, '${m.remitente_id}', '${m.foto_path}')">
+              🔥 Mantén presionado para ver foto privada (1x)
+            </div>`;
+        }
+      } else {
+        cuerpo = `<div class="msg-text">${escapeHtml(m.contenido || "")}</div>`;
+      }
+
       div.innerHTML = `
         <div class="msg-meta"><span>${escapeHtml(autor)}</span></div>
-        <div class="msg-text">${escapeHtml(m.contenido || "")}</div>
+        ${cuerpo}
         <div class="msg-time">${hora}</div>
       `;
       cont.appendChild(div);
@@ -698,7 +718,7 @@
       if (m.vista_unica && m.foto_path) {
         if (esMio) {
           cuerpo = `<div id="once-${m.id}" class="once-btn viewed">🔥 Foto de vista única enviada (no visible para ti)</div>`;
-        } else if (hasViewedPhoto(m.id)) {
+        } else if (hasViewedPhoto(m.id, false)) {
           cuerpo = `<div id="once-${m.id}" class="once-btn viewed">✓ Foto de vista única abierta</div>`;
         } else {
           cuerpo = `
@@ -798,14 +818,55 @@
       event.target.value = "";
       if (!file || !currentUser) return;
 
+      const esModoPrivado = chatMode === "private";
+      let peerId = "";
+
+      if (esModoPrivado) {
+        peerId = obtenerDestinatarioPrivadoId();
+        if (!peerId && currentProfile?.rol !== "admin") {
+          await cargarSofiYContactos();
+          peerId = obtenerDestinatarioPrivadoId();
+        }
+        if (!peerId) {
+          alert("No se pudo identificar el destino del chat privado para enviar la foto.");
+          return;
+        }
+      }
+
       notifyPhotoUploading(true);
       try {
         const ext = file.name.split(".").pop() || "jpg";
-        const filePath = `${currentUser.id}/${Date.now()}.${ext}`;
+        const carpeta = esModoPrivado ? `privados/${currentUser.id}` : `${currentUser.id}`;
+        const filePath = `${carpeta}/${Date.now()}.${ext}`;
 
         const { error: upErr } = await sb.storage.from("vista-unica").upload(filePath, file);
         if (upErr) {
           alert("Error subiendo foto: " + upErr.message);
+          return;
+        }
+
+        if (esModoPrivado) {
+          const { data, error: insErr } = await sb
+            .from("mensajes_privados")
+            .insert({
+              remitente_id: currentUser.id,
+              destinatario_id: peerId,
+              foto_path: filePath,
+              vista_unica: true
+            })
+            .select("*")
+            .single();
+
+          if (insErr) {
+            alert("Error guardando foto privada: " + insErr.message);
+            return;
+          }
+          if (data) {
+            if (chatMode === "private" && coincideConversacionPrivada(data)) {
+              renderMensajePrivado(data);
+            }
+            await broadcastNewMessage(data, true);
+          }
           return;
         }
 
@@ -820,7 +881,9 @@
           .single();
 
         if (data) {
-          renderMensaje(data);
+          if (chatMode === "group") {
+            renderMensaje(data);
+          }
           await broadcastNewMessage(data, false);
         }
       } finally {
@@ -828,12 +891,68 @@
       }
     }
 
+    async function abrirFotoPrivadaUnica(ev, msgId, remitenteId, fotoPath) {
+      if (ev) ev.preventDefault();
+      if (activePhotoDestroy) return;
+      if (!currentUser || remitenteId === currentUser.id) return;
+
+      if (hasViewedPhoto(msgId, true)) {
+        alert("Ya viste esta foto privada de vista única.");
+        return;
+      }
+
+      let presionado = true;
+      const liberarAntes = () => { presionado = false; };
+      window.addEventListener("mouseup", liberarAntes, { once: true });
+      window.addEventListener("touchend", liberarAntes, { once: true });
+      window.addEventListener("touchcancel", liberarAntes, { once: true });
+
+      const { data, error } = await sb.storage.from("vista-unica").createSignedUrl(fotoPath, 60);
+
+      window.removeEventListener("mouseup", liberarAntes);
+      window.removeEventListener("touchend", liberarAntes);
+      window.removeEventListener("touchcancel", liberarAntes);
+
+      if (error || !data?.signedUrl) {
+        alert("Esta foto privada ya no está disponible.");
+        return;
+      }
+      if (!presionado) return;
+
+      const overlay = document.getElementById("viewer-overlay");
+      const img = document.getElementById("viewer-img");
+      img.src = data.signedUrl;
+      overlay.classList.remove("hidden");
+
+      const cerrarVista = () => {
+        if (!activePhotoDestroy) return;
+        activePhotoDestroy = null;
+        overlay.classList.add("hidden");
+        img.src = "";
+
+        markPhotoViewed(msgId, true);
+        const btn = document.getElementById("ponce-" + msgId);
+        if (btn) {
+          btn.classList.add("viewed");
+          btn.onmousedown = null;
+          btn.ontouchstart = null;
+          btn.textContent = "✓ Foto privada 1x abierta";
+        }
+      };
+
+      activePhotoDestroy = cerrarVista;
+      window.addEventListener("mouseup", cerrarVista, { once: true });
+      window.addEventListener("touchend", cerrarVista, { once: true });
+      window.addEventListener("touchcancel", cerrarVista, { once: true });
+      window.addEventListener("blur", cerrarVista, { once: true });
+    }
+
     async function abrirFotoUnica(ev, msgId, autorId, fotoPath) {
       if (ev) ev.preventDefault();
       if (activePhotoDestroy) return;
       if (!currentUser || autorId === currentUser.id) return;
 
-      if (hasViewedPhoto(msgId)) {
+      if (hasViewedPhoto(msgId, false)) {
         alert("Ya viste esta foto de vista única.");
         return;
       }
@@ -867,7 +986,7 @@
         overlay.classList.add("hidden");
         img.src = "";
 
-        markPhotoViewed(msgId);
+        markPhotoViewed(msgId, false);
         const btn = document.getElementById("once-" + msgId);
         if (btn) {
           btn.classList.add("viewed");
