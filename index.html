@@ -689,18 +689,19 @@
       const target = document.head || document.body;
       if (!target) return;
       const urls = [
+        "https://unpkg.com/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js",
         "https://cdn.jsdelivr.net/npm/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js",
         "https://unpkg.com/@zegocloud/zego-uikit-prebuilt@2.15.0/zego-uikit-prebuilt.js",
         "https://cdn.jsdelivr.net/npm/@zegocloud/zego-uikit-prebuilt@2.15.0/zego-uikit-prebuilt.js",
-        "https://unpkg.com/@zegocloud/zego-uikit-prebuilt@2.13.0/zego-uikit-prebuilt.js"
+        "https://unpkg.com/@zegocloud/zego-uikit-prebuilt@2.13.0/zego-uikit-prebuilt.js",
+        "https://cdn.jsdelivr.net/npm/@zegocloud/zego-uikit-prebuilt@2.13.0/zego-uikit-prebuilt.js"
       ];
       const idx = zegoIntentosRespaldo % urls.length;
       zegoIntentosRespaldo++;
       const nextUrl = urls[idx];
       const s = document.createElement("script");
       s.src = nextUrl;
-      s.async = true;
-      s.crossOrigin = "anonymous";
+      s.async = false;
       s.onerror = () => {
         if (!window.ZegoUIKitPrebuilt && zegoIntentosRespaldo < urls.length * 2) {
           cargarZegoRespaldo();
@@ -709,7 +710,7 @@
       target.appendChild(s);
     }
 
-    function esperarZegoSDK(maxMs = 15000) {
+    function esperarZegoSDK(maxMs = 20000) {
       return new Promise((resolve) => {
         if (window.ZegoUIKitPrebuilt) return resolve(true);
         cargarZegoRespaldo();
@@ -721,7 +722,7 @@
             resolve(true);
             return;
           }
-          if (Date.now() - ultimoReintento >= 3000) {
+          if (Date.now() - ultimoReintento >= 2500) {
             ultimoReintento = Date.now();
             cargarZegoRespaldo();
           }
@@ -1575,9 +1576,10 @@
         if (invModal) invModal.classList.add("hidden");
         actualizarAvisoSofiEnLlamada();
 
-        const sdkListo = await esperarZegoSDK(15000);
+        const sdkListo = await esperarZegoSDK(20000);
         if (!sdkListo || !window.ZegoUIKitPrebuilt) {
-          alert("No se pudo cargar el kit de videollamada desde la red.");
+          if (callData?.room_id) rejectedRoomId = callData.room_id;
+          alert("No se pudo cargar el kit de videollamada desde la red. Revisa la conexión a internet o bloqueadores en el dispositivo.");
           return;
         }
 
@@ -1768,6 +1770,20 @@
         }
       }, 1500);
 
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        try {
+          const previewStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+          previewStream.getTracks().forEach((t) => t.stop());
+        } catch (e1) {
+          try {
+            const vidStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+            vidStream.getTracks().forEach((t) => t.stop());
+          } catch (e2) {
+            console.warn("No se pudo pre-desbloquear cámara en laptop:", e2);
+          }
+        }
+      }
+
       const safeUserId = String(currentUser.id).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24) || "user_1";
       const safeUserName = `${currentProfile.nombre} ${currentProfile.primer_apellido}`.trim() || "Sofi";
 
@@ -1796,7 +1812,16 @@
             showAudioVideoSettingsButton: false,
             showScreenSharingButton: false,
             showTextChat: false,
-            showUserList: false
+            showUserList: false,
+            onJoinRoom: () => {
+              setTimeout(() => {
+                const camBtn = playerEl.querySelector('[class*="camera" i], [title*="camera" i], [title*="cámara" i]');
+                const videoLocal = playerEl.querySelector("video");
+                if (camBtn && (!videoLocal || !videoLocal.srcObject)) {
+                  camBtn.click();
+                }
+              }, 600);
+            }
           });
 
           videoInterval = setInterval(() => {
