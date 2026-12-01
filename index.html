@@ -1578,22 +1578,17 @@
         }
         const { data, error } = await q;
         if (!error && Array.isArray(data)) {
+          const dbIds = new Set(data.map((d) => String(d.id)));
           const mapa = new Map();
+          // Conserva solo registros locales aún no subidos a BD (por ejemplo en curso del usuario)
           localList.forEach((item) => {
-            if (item?.id) mapa.set(String(item.id), item);
+            if (item?.id && !dbIds.has(String(item.id)) && item.estado === "aceptada") {
+              mapa.set(String(item.id), item);
+            }
           });
           data.forEach((item) => {
             if (item?.id) {
-              const prev = mapa.get(String(item.id));
-              if (prev) {
-                const maxSeg = Math.max(Number(prev.segundos_vistos || 0), Number(item.segundos_vistos || 0));
-                const estadoFinal = (prev.estado === "completada" || item.estado === "completada")
-                  ? "completada"
-                  : (item.estado || prev.estado);
-                mapa.set(String(item.id), { ...prev, ...item, segundos_vistos: maxSeg, estado: estadoFinal });
-              } else {
-                mapa.set(String(item.id), item);
-              }
+              mapa.set(String(item.id), item);
             }
           });
           const combinada = [...mapa.values()].sort(
