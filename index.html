@@ -77,6 +77,22 @@
           <span style="font-size:0.8rem; color:#34d399;">Foto lista</span>
         </div>
       </div>
+
+      <div class="field" style="background:#162127; border:1px solid #2a3942; border-radius:10px; padding:11px 12px; margin-top:10px;">
+        <div style="font-size:0.84rem; font-weight:700; color:#34d399; margin-bottom:6px;">
+          🛡️ Normas, privacidad y seguridad de EL CHAT DE SOFI
+        </div>
+        <ul style="margin:0 0 8px 16px; padding:0; font-size:0.78rem; color:#cbd5e1; line-height:1.45;">
+          <li><strong>Uso legítimo de datos:</strong> ni los datos de los miembros ni los de Sofi se usan con fines ilegales, extorsión, suplantación, acoso o difusión no autorizada.</li>
+          <li><strong>Prohibiciones estrictas:</strong> prohibido grabar pantalla, tomar capturas, reenviar fotos/videos, hacer spam, amenazar o incumplir los límites acordados.</li>
+          <li><strong>Constancia de llamadas:</strong> las llamadas de previa (10s) y pases quedan registradas en historial (aceptación, tiempo visto y estado) para evitar fraudes o reclamos falsos.</li>
+          <li><strong>Seguridad y moderación:</strong> el acceso es para mayores/edad permitida, con foto de verificación y bloqueo inmediato ante abusos o trampas.</li>
+        </ul>
+        <label style="display:flex; align-items:flex-start; gap:8px; font-size:0.8rem; color:#e2e8f0; cursor:pointer; margin:0;">
+          <input type="checkbox" id="reg-acepto-normas" style="width:auto; margin-top:2px;" />
+          <span>Acepto expresamente estas normas, la política de privacidad y el registro de constancia de llamadas.</span>
+        </label>
+      </div>
     </div>
 
     <button class="btn" id="auth-submit" onclick="handleAuth()">Entrar</button>
@@ -112,6 +128,7 @@
         <button id="btn-video" class="icon-btn hidden" onclick="iniciarVideo10s()">📹 Video 10s</button>
         <button id="btn-paid-call" class="icon-btn hidden" onclick="iniciarLlamadaPaseConfirmado()">📹 Llamar pase</button>
         <button id="btn-sofi-pagos" class="icon-btn hidden" onclick="abrirGestorPagosSofi()">💵 Pagos</button>
+        <button id="btn-historial-llamadas" class="icon-btn hidden" onclick="abrirHistorialLlamadas()">📋 Historial</button>
         <button id="btn-sofi-info" class="icon-btn hidden" onclick="abrirPerfilSofi()">👤 Sofi</button>
         <button id="btn-5min" class="icon-btn hidden" onclick="abrirOpcion5Min()">💳 Pases</button>
         <button id="btn-admin" class="icon-btn hidden" onclick="abrirAdmin()">⚙️ Admin</button>
@@ -218,6 +235,18 @@
         <div>• <strong>Opciones:</strong> vestida de chica, ropa sexy/ajustada o sin ropa con juguetes, según lo acordado.</div>
       </div>
       <button class="btn" style="background:#374151;" onclick="cerrarPerfilSofi()">Cerrar</button>
+    </div>
+  </div>
+
+  <!-- MODAL HISTORIAL Y CONSTANCIA DE LLAMADAS -->
+  <div id="call-history-modal" class="modal hidden" style="z-index: 9998;">
+    <div class="modal-box" style="text-align:left; border: 2px solid #00a884;">
+      <h3 style="color:#34d399; text-align:center;">📋 Historial y constancia de llamadas</h3>
+      <p style="margin:8px 0 10px; font-size:0.84rem; color:#cbd5e1; line-height:1.45;">
+        Registro verificable de llamadas de previa (10s) y pases: muestra si fue aceptada, rechazada o completada y los segundos efectivos.
+      </p>
+      <div id="call-history-list" style="max-height:280px; overflow-y:auto; background:#111b21; padding:8px; border-radius:8px; font-size:0.82rem;"></div>
+      <button class="btn" style="background:#374151; margin-top:12px;" onclick="cerrarHistorialLlamadas()">Cerrar</button>
     </div>
   </div>
 
@@ -459,6 +488,7 @@
       const box = document.getElementById("user-tx-history");
       if (!box || !currentUser?.id) return;
       await sincronizarOrdenesPases();
+        await sincronizarHistorialLlamadas();
       const mias = leerOrdenesPases().filter((o) => String(o.user_id) === String(currentUser.id));
       if (!mias.length) {
         box.innerHTML = '<div style="color:#94a3b8;padding:6px;">Aún no tienes transacciones registradas con Sofi.</div>';
@@ -770,6 +800,7 @@
         const pais = document.getElementById("reg-pais").value;
         const ciudad = pais === "Colombia" ? document.getElementById("reg-ciudad").value.trim() : null;
         const selfieFile = document.getElementById("reg-selfie").files[0];
+        const aceptoNormas = Boolean(document.getElementById("reg-acepto-normas")?.checked);
 
         if (!nombre || !primer_apellido || !edad || edad < 13 || (pais === "Colombia" && !ciudad)) {
           errEl.textContent = "Completa todos los campos obligatorios correctamente.";
@@ -777,6 +808,10 @@
         }
         if (!selfieFile) {
           errEl.textContent = "Debes tomar o subir una foto de tu cara para registrarte.";
+          return;
+        }
+        if (!aceptoNormas) {
+          errEl.textContent = "Debes aceptar las normas, política de privacidad y constancia de llamadas para registrarte.";
           return;
         }
         if (selfieFile.size > 4 * 1024 * 1024) {
@@ -810,7 +845,9 @@
               edad,
               pais,
               ciudad,
-              selfie_path: selfiePath
+              selfie_path: selfiePath,
+              acepto_politicas: true,
+              acepto_politicas_en: new Date().toISOString()
             });
             if (profErr) {
               await sb.storage.from("selfies-registro").remove([selfiePath]);
@@ -1127,6 +1164,8 @@
       const tieneDestinoPrivado = Boolean(peerId);
 
       if (btn5Min) btn5Min.classList.toggle("hidden", esAdmin);
+      const btnHist = document.getElementById("btn-historial-llamadas");
+      if (btnHist) btnHist.classList.toggle("hidden", !currentUser);
       if (btnSofiInfo) btnSofiInfo.classList.toggle("hidden", esAdmin);
       if (btnSofiPagos) btnSofiPagos.classList.toggle("hidden", !esAdmin);
 
@@ -1143,7 +1182,7 @@
       if (btnVid) {
         if (esAdmin && appConfig.video_activa && esPrivado && tieneDestinoPrivado) {
           btnVid.classList.remove("hidden");
-          const yaLlamado = obtenerUsuariosYaLlamados().includes(String(peerId));
+          const yaLlamado = usuarioYaCompletadoPrevia10s(peerId);
           const bloqueado = sofiEnLlamada || yaLlamado;
           btnVid.disabled = bloqueado;
           btnVid.classList.toggle("video-on", !bloqueado);
@@ -1489,6 +1528,131 @@
       await sb.from("app_config").update({ video_activa: !appConfig.video_activa }).eq("id", 1);
     }
 
+    let historialLlamadasCache = [];
+    let llamadaActualId = null;
+    let llamadaActualTipo = "previa_10s";
+    let llamadaActualObjetivoSeg = 10;
+    let llamadaActualVistosSeg = 0;
+    let llamadaActualAceptada = false;
+
+    function generarUUIDSeguro() {
+      if (crypto && typeof crypto.randomUUID === "function") {
+        return crypto.randomUUID();
+      }
+      return "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c =>
+        (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16)
+      );
+    }
+
+    async function sincronizarHistorialLlamadas() {
+      if (!currentUser) {
+        historialLlamadasCache = [];
+        return [];
+      }
+      try {
+        let q = sb.from("historial_llamadas").select("*").order("creada_en", { ascending: false }).limit(200);
+        if (currentProfile?.rol !== "admin") {
+          q = q.eq("user_id", currentUser.id);
+        }
+        const { data, error } = await q;
+        if (!error && Array.isArray(data)) {
+          historialLlamadasCache = data;
+          return historialLlamadasCache;
+        }
+      } catch (e) {
+        console.warn("No se pudo sincronizar historial_llamadas:", e);
+      }
+      return historialLlamadasCache;
+    }
+
+    function usuarioYaCompletadoPrevia10s(peerId) {
+      const target = String(peerId || "").trim();
+      if (!target) return false;
+      return historialLlamadasCache.some((item) =>
+        String(item.user_id) === target &&
+        item.tipo_llamada === "previa_10s" &&
+        (item.estado === "completada" || Number(item.segundos_vistos || 0) >= 10)
+      );
+    }
+
+    async function crearRegistroLlamada(peerId, roomId, tipoLlamada, duracionSeg) {
+      if (currentProfile?.rol !== "admin" || !currentUser || !peerId) return null;
+      const record = {
+        id: generarUUIDSeguro(),
+        admin_id: String(currentUser.id),
+        user_id: String(peerId),
+        room_id: String(roomId),
+        tipo_llamada: tipoLlamada,
+        duracion_objetivo_seg: Number(duracionSeg) || 10,
+        segundos_vistos: 0,
+        estado: "timbrando",
+        creada_en: new Date().toISOString()
+      };
+      historialLlamadasCache = [record, ...historialLlamadasCache];
+      try {
+        const { data, error } = await sb.from("historial_llamadas").insert(record).select("*").single();
+        if (!error && data) {
+          historialLlamadasCache = [data, ...historialLlamadasCache.filter((x) => x.id !== record.id)];
+          return data.id;
+        }
+      } catch (e) {
+        console.warn("Error creando registro en historial_llamadas:", e);
+      }
+      return record.id;
+    }
+
+    async function actualizarRegistroLlamada(callId, patch) {
+      if (!callId) return;
+      historialLlamadasCache = historialLlamadasCache.map((item) =>
+        String(item.id) === String(callId) ? { ...item, ...patch } : item
+      );
+      try {
+        await sb.from("historial_llamadas").update(patch).eq("id", callId);
+      } catch (e) {
+        console.warn("Error actualizando historial_llamadas:", e);
+      }
+    }
+
+    async function abrirHistorialLlamadas() {
+      const modal = document.getElementById("call-history-modal");
+      const listEl = document.getElementById("call-history-list");
+      if (!modal || !listEl) return;
+      listEl.innerHTML = '<div style="color:#94a3b8;padding:10px;">Cargando historial verificado...</div>';
+      modal.classList.remove("hidden");
+
+      await sincronizarHistorialLlamadas();
+      if (!historialLlamadasCache.length) {
+        listEl.innerHTML = '<div style="color:#94a3b8;padding:10px;">Aún no hay llamadas registradas en tu historial.</div>';
+        return;
+      }
+
+      listEl.innerHTML = historialLlamadasCache.map((h) => {
+        const tipoTexto = h.tipo_llamada === "previa_10s"
+          ? "Previa 10s"
+          : (h.tipo_llamada === "pase_10m" ? "Pase 10 min" : "Pase 5 min");
+        const estadoBadge = h.estado === "completada"
+          ? '<span style="color:#34d399;font-weight:700;">✓ Completada (constancia verificada)</span>'
+          : (h.estado === "rechazada"
+            ? '<span style="color:#f87171;font-weight:700;">Rechazada</span>'
+            : (h.estado === "aceptada"
+              ? '<span style="color:#38bdf8;font-weight:700;">En curso / Aceptada</span>'
+              : '<span style="color:#fbbf24;">No completada</span>'));
+        const fecha = new Date(h.creada_en || Date.now()).toLocaleString([], {
+          month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit"
+        });
+        const vistos = Number(h.segundos_vistos || 0);
+        const objetivo = Number(h.duracion_objetivo_seg || 10);
+        return `<div style="background:#202c33;padding:9px 10px;border-radius:8px;margin-bottom:8px;">
+          <div><strong>${escapeHtml(tipoTexto)}</strong> • ${estadoBadge}</div>
+          <div style="color:#cbd5e1;font-size:0.78rem;margin-top:3px;">Tiempo visto: <strong>${vistos}s</strong> / ${objetivo}s • ${fecha}</div>
+        </div>`;
+      }).join("");
+    }
+
+    function cerrarHistorialLlamadas() {
+      document.getElementById("call-history-modal")?.classList.add("hidden");
+    }
+
     function obtenerSalaVideoPrivada(peerId, prefix = "priv10s") {
       const ids = [String(currentUser.id), String(peerId)]
         .map((id) => id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 14))
@@ -1521,14 +1685,21 @@
       modal.classList.remove("hidden");
     }
 
-    function rechazarLlamadaPrivada() {
+    async function rechazarLlamadaPrivada() {
       const modal = document.getElementById("incoming-call-modal");
       if (modal) modal.classList.add("hidden");
-      if (pendingPrivateCall?.room_id) {
-        rejectedRoomId = pendingPrivateCall.room_id;
+      const callRef = pendingPrivateCall;
+      if (callRef?.room_id) {
+        rejectedRoomId = callRef.room_id;
       }
       pendingPrivateCall = null;
       actualizarAvisoSofiEnLlamada();
+      if (callRef?.call_id) {
+        await actualizarRegistroLlamada(callRef.call_id, {
+          estado: "rechazada",
+          finalizada_en: new Date().toISOString()
+        });
+      }
     }
 
     let aceptandoLlamadaEnCurso = false;
@@ -1591,7 +1762,22 @@
         vidModal.classList.remove("hidden");
         container.innerHTML = '<div id="zego-player" style="width:100%;height:100%;"></div>';
 
-        let restantes = Math.max(1, Number(callData.remaining_sec) || appConfig.video_duracion_seg || 10);
+        const objetivo = Math.max(1, Number(callData.duration_sec || callData.remaining_sec) || appConfig.video_duracion_seg || 10);
+        let restantes = Math.max(1, Number(callData.remaining_sec) || objetivo);
+        llamadaActualId = callData.call_id || null;
+        llamadaActualTipo = callData.call_type || "previa_10s";
+        llamadaActualObjetivoSeg = objetivo;
+        llamadaActualVistosSeg = Math.max(0, objetivo - restantes);
+        llamadaActualAceptada = true;
+
+        if (llamadaActualId) {
+          await actualizarRegistroLlamada(llamadaActualId, {
+            estado: "aceptada",
+            aceptada_en: new Date().toISOString(),
+            segundos_vistos: llamadaActualVistosSeg
+          });
+        }
+
         const timerEl = document.getElementById("video-timer");
         if (timerEl) timerEl.textContent = `Tiempo restante: ${formatearReloj(restantes)}`;
 
@@ -1630,11 +1816,21 @@
           }
         });
 
-        videoInterval = setInterval(() => {
+        videoInterval = setInterval(async () => {
           restantes--;
+          llamadaActualVistosSeg = Math.min(llamadaActualObjetivoSeg, llamadaActualVistosSeg + 1);
           const tEl = document.getElementById("video-timer");
           if (tEl) tEl.textContent = `Tiempo restante: ${formatearReloj(Math.max(restantes, 0))}`;
-          if (restantes <= 0) finalizarVideo();
+          if (restantes <= 0) {
+            if (llamadaActualId) {
+              await actualizarRegistroLlamada(llamadaActualId, {
+                estado: "completada",
+                segundos_vistos: llamadaActualObjetivoSeg,
+                finalizada_en: new Date().toISOString()
+              });
+            }
+            finalizarVideo();
+          }
         }, 1000);
       } catch (err) {
         console.error("Error uniéndose a ZegoCloud:", err);
@@ -1678,7 +1874,8 @@
         return;
       }
 
-      await lanzarLlamadaPrivadaZego(peerId, Number(pase.seconds) || 300, `pase_${pase.plan || "5m"}`);
+      const tipoPase = pase.plan === "10m" ? "pase_10m" : "pase_5m";
+      await lanzarLlamadaPrivadaZego(peerId, Number(pase.seconds) || 300, `pase_${pase.plan || "5m"}`, tipoPase);
       await marcarOrdenUsada(pase.id);
     }
 
@@ -1702,20 +1899,20 @@
           actualizarUIEmision();
           return;
         }
-        if (obtenerUsuariosYaLlamados().includes(String(peerId))) {
-          alert("Ya realizaste una videollamada a este usuario.");
+        await sincronizarHistorialLlamadas();
+        if (usuarioYaCompletadoPrevia10s(peerId)) {
+          alert("Este usuario ya completó su previa de 10s con constancia en historial.");
           actualizarUIEmision();
           return;
         }
-        marcarUsuarioYaLlamado(peerId);
-        await lanzarLlamadaPrivadaZego(peerId, appConfig.video_duracion_seg || 10, "priv10s");
+        await lanzarLlamadaPrivadaZego(peerId, appConfig.video_duracion_seg || 10, "priv10s", "previa_10s");
       } catch (err) {
         console.error("Error en iniciarVideo10s:", err);
         finalizarVideo();
       }
     }
 
-    async function lanzarLlamadaPrivadaZego(peerId, duracionSeg, prefix) {
+    async function lanzarLlamadaPrivadaZego(peerId, duracionSeg, prefix, tipoLlamada = "previa_10s") {
       if (!ZEGO_APP_ID || !ZEGO_SERVER_SECRET) {
         alert("Falta configurar ZEGO_APP_ID y ZEGO_SERVER_SECRET en el código.");
         return;
@@ -1745,6 +1942,12 @@
       activePrivatePeerId = peerId;
 
       let restantes = Math.max(1, Number(duracionSeg) || 10);
+      llamadaActualTipo = tipoLlamada;
+      llamadaActualObjetivoSeg = restantes;
+      llamadaActualVistosSeg = 0;
+      llamadaActualAceptada = currentProfile?.rol === "admin";
+      llamadaActualId = await crearRegistroLlamada(peerId, roomId, tipoLlamada, restantes);
+
       const timerEl = document.getElementById("video-timer");
       if (timerEl) timerEl.textContent = `Tiempo restante: ${formatearReloj(restantes)}`;
 
@@ -1753,22 +1956,22 @@
       actualizarAvisoSofiEnLlamada();
       actualizarUIEmision();
 
-      if (typeof broadcastSofiCallState === "function") {
-        broadcastSofiCallState(true, peerId);
-      }
-      if (typeof broadcastPrivateCallInvite === "function") {
-        broadcastPrivateCallInvite(peerId, roomId, "ringing", restantes);
-      }
-
-      callRingInterval = setInterval(() => {
+      const enviarInvitacion = () => {
         if (!activePrivatePeerId || restantes <= 0) return;
         if (typeof broadcastPrivateCallInvite === "function") {
-          broadcastPrivateCallInvite(activePrivatePeerId, activePrivateRoomId, "ringing", restantes);
+          broadcastPrivateCallInvite(activePrivatePeerId, activePrivateRoomId, "ringing", restantes, {
+            call_id: llamadaActualId,
+            call_type: tipoLlamada,
+            duration_sec: llamadaActualObjetivoSeg
+          });
         }
         if (typeof broadcastSofiCallState === "function") {
           broadcastSofiCallState(true, activePrivatePeerId);
         }
-      }, 1500);
+      };
+
+      enviarInvitacion();
+      callRingInterval = setInterval(enviarInvitacion, 1500);
 
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         try {
@@ -1824,11 +2027,22 @@
             }
           });
 
-          videoInterval = setInterval(() => {
+          videoInterval = setInterval(async () => {
             restantes--;
+            llamadaActualVistosSeg = Math.min(llamadaActualObjetivoSeg, llamadaActualVistosSeg + 1);
             const tEl = document.getElementById("video-timer");
             if (tEl) tEl.textContent = `Tiempo restante: ${formatearReloj(Math.max(restantes, 0))}`;
-            if (restantes <= 0) finalizarVideo();
+            if (restantes <= 0) {
+              if (llamadaActualId && currentProfile?.rol === "admin") {
+                await actualizarRegistroLlamada(llamadaActualId, {
+                  estado: "completada",
+                  segundos_vistos: llamadaActualObjetivoSeg,
+                  finalizada_en: new Date().toISOString()
+                });
+                actualizarUIEmision();
+              }
+              finalizarVideo();
+            }
           }, 1000);
         } catch (err) {
           console.error("Error iniciando ZegoCloud:", err);
@@ -1861,6 +2075,20 @@
         } catch (e) {}
         zegoInstance = null;
       }
+
+      if (llamadaActualId && currentProfile?.rol !== "admin") {
+        const completada = llamadaActualVistosSeg >= llamadaActualObjetivoSeg;
+        actualizarRegistroLlamada(llamadaActualId, {
+          estado: completada ? "completada" : (llamadaActualAceptada ? "aceptada" : "cancelada"),
+          segundos_vistos: llamadaActualVistosSeg,
+          finalizada_en: new Date().toISOString()
+        });
+      }
+
+      llamadaActualId = null;
+      llamadaActualVistosSeg = 0;
+      llamadaActualAceptada = false;
+
       if (currentProfile?.rol === "admin") {
         if (activePrivatePeerId && typeof broadcastPrivateCallInvite === "function") {
           broadcastPrivateCallInvite(activePrivatePeerId, activePrivateRoomId, "ended", 0);
