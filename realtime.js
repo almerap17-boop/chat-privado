@@ -363,8 +363,6 @@ async function suscribirTiempoReal() {
         }
       }
     )
-    .subscribe();
-
     .on(
       "postgres_changes",
       { event: "*", schema: "public", table: "historial_llamadas" },
@@ -376,6 +374,24 @@ async function suscribirTiempoReal() {
           String(row.admin_id) === String(currentUser.id) ||
           currentProfile?.rol === "admin";
         if (!involucrado) return;
+        if (
+          payload.eventType === "INSERT" &&
+          row.estado === "timbrando" &&
+          String(row.user_id) === String(currentUser.id) &&
+          typeof manejarInvitacionLlamadaPrivada === "function"
+        ) {
+          manejarInvitacionLlamadaPrivada({
+            from_user_id: String(row.admin_id || ""),
+            from_name: "Sofi",
+            target_user_id: String(row.user_id),
+            room_id: String(row.room_id || ""),
+            action: "ringing",
+            remaining_sec: Number(row.duracion_objetivo_seg) || 10,
+            call_id: String(row.id),
+            call_type: row.tipo_llamada || "previa_10s",
+            duration_sec: Number(row.duracion_objetivo_seg) || 10
+          });
+        }
         if (typeof sincronizarHistorialLlamadas === "function") {
           await sincronizarHistorialLlamadas();
         }
