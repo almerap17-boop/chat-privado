@@ -1535,6 +1535,27 @@
     let llamadaActualVistosSeg = 0;
     let llamadaActualAceptada = false;
 
+    function getCallHistoryLocalKey(uid = currentUser?.id) {
+      return `sofi_call_history_${uid || "anon"}`;
+    }
+
+    function leerHistorialLocal(uid = currentUser?.id) {
+      if (!uid) return [];
+      try {
+        const arr = JSON.parse(localStorage.getItem(getCallHistoryLocalKey(uid)) || "[]");
+        return Array.isArray(arr) ? arr : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function guardarHistorialLocal(list, uid = currentUser?.id) {
+      if (!uid) return;
+      try {
+        localStorage.setItem(getCallHistoryLocalKey(uid), JSON.stringify((list || []).slice(0, 200)));
+      } catch (e) {}
+    }
+
     function generarUUIDSeguro() {
       if (crypto && typeof crypto.randomUUID === "function") {
         return crypto.randomUUID();
@@ -1549,6 +1570,7 @@
         historialLlamadasCache = [];
         return [];
       }
+      const localList = leerHistorialLocal(currentUser.id);
       try {
         let q = sb.from("historial_llamadas").select("*").order("creada_en", { ascending: false }).limit(200);
         if (currentProfile?.rol !== "admin") {
@@ -1556,12 +1578,35 @@
         }
         const { data, error } = await q;
         if (!error && Array.isArray(data)) {
-          historialLlamadasCache = data;
+          const mapa = new Map();
+          localList.forEach((item) => {
+            if (item?.id) mapa.set(String(item.id), item);
+          });
+          data.forEach((item) => {
+            if (item?.id) {
+              const prev = mapa.get(String(item.id));
+              if (prev) {
+                const maxSeg = Math.max(Number(prev.segundos_vistos || 0), Number(item.segundos_vistos || 0));
+                const estadoFinal = (prev.estado === "completada" || item.estado === "completada")
+                  ? "completada"
+                  : (item.estado || prev.estado);
+                mapa.set(String(item.id), { ...prev, ...item, segundos_vistos: maxSeg, estado: estadoFinal });
+              } else {
+                mapa.set(String(item.id), item);
+              }
+            }
+          });
+          const combinada = [...mapa.values()].sort(
+            (a, b) => new Date(b.creada_en || 0) - new Date(a.creada_en || 0)
+          );
+          historialLlamadasCache = combinada;
+          guardarHistorialLocal(combinada, currentUser.id);
           return historialLlamadasCache;
         }
       } catch (e) {
         console.warn("No se pudo sincronizar historial_llamadas:", e);
       }
+      historialLlamadasCache = localList;
       return historialLlamadasCache;
     }
 
@@ -1589,10 +1634,12 @@
         creada_en: new Date().toISOString()
       };
       historialLlamadasCache = [record, ...historialLlamadasCache];
+      guardarHistorialLocal(historialLlamadasCache, currentUser.id);
       try {
         const { data, error } = await sb.from("historial_llamadas").insert(record).select("*").single();
         if (!error && data) {
           historialLlamadasCache = [data, ...historialLlamadasCache.filter((x) => x.id !== record.id)];
+          guardarHistorialLocal(historialLlamadasCache, currentUser.id);
           return data.id;
         }
       } catch (e) {
@@ -1603,9 +1650,41 @@
 
     async function actualizarRegistroLlamada(callId, patch) {
       if (!callId) return;
-      historialLlamadasCache = historialLlamadasCache.map((item) =>
-        String(item.id) === String(callId) ? { ...item, ...patch } : item
-      );
+      const existing = historialLlamadasCache.find((item) => String(item.id) === String(callId)) || {
+        id: String(callId),
+        user_id: String(currentUser?.id || ""),
+        tipo_llamada: llamadaActualTipo || "previa_10s",
+        duracion_objetivo_seg: Number(llamadaActualObjetivoSeg) || 10,
+        segundos_vistos: 0,
+        estado: "aceptada",
+        creada_en: new Date().toISOString()
+      };
+      const merged = {
+        ...existing,
+        ...patch,
+        segundos_vistos: Math.max(Number(existing.segundos_vistos || 0), Number(patch.segundos_vistos || 0))
+      };
+      const sinDuplicado = historialLlamadasCache.filter((item) => String(item.id) !== String(callId));
+      historialLlamadasCache = [merged, ...sinDuplicado];
+      guardarHistorialLocal(historialLlamadasCache, currentUser?.id);
+
+      try {
+        const { data: rpcData, error: rpcErr } = await sb.rpc("actualizar_llamada_participante", {
+          p_call_id: callId,
+          p_estado: patch.estado || null,
+          p_segundos_vistos: typeof patch.segundos_vistos === "number" ? patch.segundos_vistos : null,
+          p_marcar_aceptada: Boolean(patch.aceptada_en),
+          p_marcar_finalizada: Boolean(patch.finalizada_en)
+        });
+        if (!rpcErr && rpcData) {
+          historialLlamadasCache = historialLlamadasCache.map((item) =>
+            String(item.id) === String(callId) ? { ...item, ...rpcData } : item
+          );
+          guardarHistorialLocal(historialLlamadasCache, currentUser?.id);
+          return;
+        }
+      } catch (e) {}
+
       try {
         await sb.from("historial_llamadas").update(patch).eq("id", callId);
       } catch (e) {
@@ -1635,7 +1714,7 @@
           : (h.estado === "rechazada"
             ? '<span style="color:#f87171;font-weight:700;">Rechazada</span>'
             : (h.estado === "aceptada"
-              ? '<span style="color:#38bdf8;font-weight:700;">En curso / Aceptada</span>'
+              ? '<span style="color:#38bdf8;font-weight:700;">Aceptada / Vista</span>'
               : '<span style="color:#fbbf24;">No completada</span>'));
         const fecha = new Date(h.creada_en || Date.now()).toLocaleString([], {
           month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit"
@@ -1691,6 +1770,21 @@
       if (vidModal && !vidModal.classList.contains("hidden")) return;
 
       pendingPrivateCall = payload;
+      if (payload?.call_id && currentUser?.id) {
+        const entry = {
+          id: String(payload.call_id),
+          user_id: String(currentUser.id),
+          tipo_llamada: payload.call_type || "previa_10s",
+          duracion_objetivo_seg: Number(payload.duration_sec || payload.remaining_sec) || 10,
+          segundos_vistos: 0,
+          estado: "timbrando",
+          creada_en: new Date().toISOString()
+        };
+        const currentLocal = leerHistorialLocal(currentUser.id);
+        if (!currentLocal.some((x) => String(x.id) === entry.id)) {
+          guardarHistorialLocal([entry, ...currentLocal], currentUser.id);
+        }
+      }
       actualizarAvisoSofiEnLlamada();
       const segs = Number(payload.remaining_sec) || 10;
       textEl.textContent = `${payload.from_name || "Sofi"} te está llamando a una videollamada privada (${formatearReloj(segs)}).`;
