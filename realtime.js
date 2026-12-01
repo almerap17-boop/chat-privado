@@ -161,7 +161,7 @@ function broadcastSofiCallState(inCall, targetUserId = "") {
   }).catch(() => {});
 }
 
-function broadcastPrivateCallInvite(targetUserId, roomId, action = "ringing", remainingSec = 10) {
+function broadcastPrivateCallInvite(targetUserId, roomId, action = "ringing", remainingSec = 10, extra = {}) {
   if (!rtChannel || !currentUser || currentProfile?.rol !== "admin" || !targetUserId) return;
   rtChannel.send({
     type: "broadcast",
@@ -172,7 +172,8 @@ function broadcastPrivateCallInvite(targetUserId, roomId, action = "ringing", re
       target_user_id: String(targetUserId),
       room_id: String(roomId || ""),
       action,
-      remaining_sec: Number(remainingSec) || 10
+      remaining_sec: Number(remainingSec) || 10,
+      ...(extra && typeof extra === "object" ? extra : {})
     }
   }).catch(() => {});
 }
@@ -345,6 +346,31 @@ async function suscribirTiempoReal() {
         if (updated.id === currentUser.id && updated.bloqueado) {
           alert("Tu cuenta ha sido suspendida por el administrador.");
           if (typeof cerrarSesion === "function") await cerrarSesion();
+        }
+      }
+    )
+    .subscribe();
+
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "historial_llamadas" },
+      async (payload) => {
+        const row = payload?.new || payload?.old;
+        if (!row || !currentUser) return;
+        const involucrado =
+          String(row.user_id) === String(currentUser.id) ||
+          String(row.admin_id) === String(currentUser.id) ||
+          currentProfile?.rol === "admin";
+        if (!involucrado) return;
+        if (typeof sincronizarHistorialLlamadas === "function") {
+          await sincronizarHistorialLlamadas();
+        }
+        if (typeof actualizarUIEmision === "function") {
+          actualizarUIEmision();
+        }
+        const histModal = document.getElementById("call-history-modal");
+        if (histModal && !histModal.classList.contains("hidden") && typeof abrirHistorialLlamadas === "function") {
+          await abrirHistorialLlamadas();
         }
       }
     )
