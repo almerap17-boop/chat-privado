@@ -1670,6 +1670,18 @@
         rejectedRoomId = "";
         modal.classList.add("hidden");
         actualizarAvisoSofiEnLlamada();
+        const vidModalNow = document.getElementById("video-modal");
+        if (vidModalNow && !vidModalNow.classList.contains("hidden")) {
+          if (llamadaActualId && currentProfile?.rol !== "admin") {
+            const seCumplio = Boolean(payload.completed) || llamadaActualVistosSeg >= llamadaActualObjetivoSeg;
+            actualizarRegistroLlamada(llamadaActualId, {
+              estado: seCumplio ? "completada" : (llamadaActualAceptada ? "aceptada" : "cancelada"),
+              segundos_vistos: seCumplio ? Math.max(llamadaActualVistosSeg, llamadaActualObjetivoSeg) : llamadaActualVistosSeg,
+              finalizada_en: new Date().toISOString()
+            }).then(() => sincronizarHistorialLlamadas());
+          }
+          finalizarVideo();
+        }
         return;
       }
 
@@ -1828,6 +1840,7 @@
                 segundos_vistos: llamadaActualObjetivoSeg,
                 finalizada_en: new Date().toISOString()
               });
+              await sincronizarHistorialLlamadas();
             }
             finalizarVideo();
           }
@@ -2039,6 +2052,12 @@
                   segundos_vistos: llamadaActualObjetivoSeg,
                   finalizada_en: new Date().toISOString()
                 });
+                if (activePrivatePeerId && typeof broadcastPrivateCallInvite === "function") {
+                  broadcastPrivateCallInvite(activePrivatePeerId, activePrivateRoomId, "ended", 0, {
+                    call_id: llamadaActualId,
+                    completed: true
+                  });
+                }
                 actualizarUIEmision();
               }
               finalizarVideo();
@@ -2082,7 +2101,7 @@
           estado: completada ? "completada" : (llamadaActualAceptada ? "aceptada" : "cancelada"),
           segundos_vistos: llamadaActualVistosSeg,
           finalizada_en: new Date().toISOString()
-        });
+        }).then(() => sincronizarHistorialLlamadas());
       }
 
       llamadaActualId = null;
