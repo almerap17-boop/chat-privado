@@ -933,6 +933,9 @@
         if (typeof suscribirTiempoReal === "function") {
           await suscribirTiempoReal();
         }
+        if (typeof reprocesarInvitacionPendiente === "function") {
+          reprocesarInvitacionPendiente();
+        }
       } catch (err) {
         console.error("Error cargando sesión:", err);
       } finally {
@@ -1743,6 +1746,7 @@
         pendingPrivateCall = null;
         rejectedRoomId = "";
         modal.classList.add("hidden");
+        modal.style.display = "";
         actualizarAvisoSofiEnLlamada();
         const vidModalNow = document.getElementById("video-modal");
         if (vidModalNow && !vidModalNow.classList.contains("hidden")) {
@@ -1783,12 +1787,25 @@
       actualizarAvisoSofiEnLlamada();
       const segs = Number(payload.remaining_sec) || 10;
       textEl.textContent = `${payload.from_name || "Sofi"} te está llamando a una videollamada privada (${formatearReloj(segs)}).`;
+      const btnAcc = document.getElementById("btn-accept-call");
+      const btnRej = document.getElementById("btn-reject-call");
+      if (btnAcc) {
+        btnAcc.disabled = false;
+        btnAcc.classList.remove("hidden");
+        btnAcc.style.display = "inline-block";
+      }
+      if (btnRej) {
+        btnRej.disabled = false;
+        btnRej.classList.remove("hidden");
+        btnRej.style.display = "inline-block";
+      }
       modal.classList.remove("hidden");
+      modal.style.display = "flex";
     }
 
     async function rechazarLlamadaPrivada() {
       const modal = document.getElementById("incoming-call-modal");
-      if (modal) modal.classList.add("hidden");
+      if (modal) { modal.classList.add("hidden"); modal.style.display = ""; }
       const callRef = pendingPrivateCall;
       if (callRef?.room_id) {
         rejectedRoomId = callRef.room_id;
@@ -1845,7 +1862,7 @@
         }
 
         const invModal = document.getElementById("incoming-call-modal");
-        if (invModal) invModal.classList.add("hidden");
+        if (invModal) { invModal.classList.add("hidden"); invModal.style.display = ""; }
         actualizarAvisoSofiEnLlamada();
 
         const sdkListo = await esperarZegoSDK(20000);
