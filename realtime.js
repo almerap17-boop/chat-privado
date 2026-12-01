@@ -226,13 +226,25 @@ async function desconectarTiempoReal() {
   }
 }
 
+let lastInvitePayload = null;
+
+function reprocesarInvitacionPendiente() {
+  if (!lastInvitePayload || typeof currentUser === "undefined" || !currentUser?.id) return;
+  if (String(lastInvitePayload.target_user_id) === String(currentUser.id)) {
+    if (typeof manejarInvitacionLlamadaPrivada === "function") {
+      manejarInvitacionLlamadaPrivada(lastInvitePayload);
+    }
+  }
+}
+
 async function suscribirTiempoReal() {
   await desconectarTiempoReal();
   if (!currentUser || typeof sb === "undefined") return;
 
-  rtChannel = sb.channel("sala-privada-realtime", {
+  const ch = sb.channel("sala-privada-realtime", {
     config: { broadcast: { ack: false } }
   });
+  rtChannel = ch;
 
   rtChannel
     .on("broadcast", { event: "new_message" }, async ({ payload }) => {
@@ -283,7 +295,9 @@ async function suscribirTiempoReal() {
       }
     })
     .on("broadcast", { event: "private_call_invite" }, ({ payload }) => {
-      if (!payload || !currentUser) return;
+      if (!payload) return;
+      lastInvitePayload = payload;
+      if (typeof currentUser === "undefined" || !currentUser?.id) return;
       if (String(payload.target_user_id) !== String(currentUser.id)) return;
       if (typeof manejarInvitacionLlamadaPrivada === "function") {
         manejarInvitacionLlamadaPrivada(payload);
