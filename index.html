@@ -817,7 +817,7 @@
         const primer_apellido = document.getElementById("reg-apellido").value.trim();
         const edad = parseInt(document.getElementById("reg-edad").value, 10);
         const pais = document.getElementById("reg-pais").value;
-        const ciudad = pais === "Colombia" ? document.getElementById("reg-ciudad").value.trim() : null;
+        const ciudad = document.getElementById("reg-ciudad").value.trim();
         const selfieFile = document.getElementById("reg-selfie").files[0];
         const aceptoNormas = Boolean(document.getElementById("reg-acepto-normas")?.checked);
 
