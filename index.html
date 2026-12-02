@@ -209,10 +209,6 @@
   <div id="admin-modal" class="modal hidden">
     <div class="modal-box">
       <h3>Panel de Dueño / Admin</h3>
-      <div style="margin-bottom:16px; padding:12px; background:#202c33; border-radius:10px;">
-        <p style="font-size:0.9rem; margin-bottom:8px;">Videollamadas privadas 1 a 1 (máx. 10 segundos)</p>
-        <button id="toggle-video-btn" class="btn" onclick="toggleVideoGlobal()">Activar videollamadas</button>
-      </div>
       <h4 style="margin-bottom:8px; font-size:0.95rem;">Usuarios registrados</h4>
       <div id="admin-users-list">Cargando usuarios...</div>
       <button class="btn" style="background:#374151; margin-top:14px;" onclick="cerrarAdmin()">Cerrar panel</button>
@@ -1266,7 +1262,7 @@
 
       if (btnVid) {
         const yaLlamado = (esAdmin && tieneDestinoPrivado) ? usuarioYaCompletadoPrevia10s(peerId) : false;
-        if (esAdmin && appConfig.video_activa && esPrivado && tieneDestinoPrivado && !yaLlamado) {
+        if (esAdmin && esPrivado && tieneDestinoPrivado && !yaLlamado) {
           btnVid.classList.remove("hidden");
           const bloqueado = Boolean(sofiEnLlamada);
           btnVid.disabled = bloqueado;
@@ -1284,11 +1280,6 @@
         }
       }
 
-      const toggleBtn = document.getElementById("toggle-video-btn");
-      if (toggleBtn) {
-        toggleBtn.textContent = appConfig.video_activa ? "Apagar videollamadas" : "Activar videollamadas";
-        toggleBtn.classList.toggle("btn-danger", appConfig.video_activa);
-      }
     }
 
     async function cargarMensajes() {
@@ -1614,10 +1605,6 @@
     async function toggleBloqueo(uid, bloquear) {
       await sb.from("perfiles").update({ bloqueado: bloquear }).eq("id", uid);
       abrirAdmin();
-    }
-
-    async function toggleVideoGlobal() {
-      await sb.from("app_config").update({ video_activa: !appConfig.video_activa }).eq("id", 1);
     }
 
     let historialLlamadasCache = [];
