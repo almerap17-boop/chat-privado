@@ -343,16 +343,6 @@ async function suscribirTiempoReal() {
     )
     .on(
       "postgres_changes",
-      { event: "UPDATE", schema: "public", table: "app_config", filter: "id=eq.1" },
-      (payload) => {
-        if (payload?.new && typeof appConfig !== "undefined") {
-          appConfig = { ...appConfig, ...payload.new };
-          if (typeof actualizarUIEmision === "function") actualizarUIEmision();
-        }
-      }
-    )
-    .on(
-      "postgres_changes",
       { event: "UPDATE", schema: "public", table: "perfiles" },
       async (payload) => {
         const updated = payload?.new;
