@@ -115,6 +115,23 @@
   </div>
 
 
+
+  <!-- MODAL INFORMATIVO GENERAL (AVISOS DE APP) -->
+  <div id="app-info-notice-modal" class="modal hidden" style="z-index: 9999;" onclick="if(event.target===this) cerrarAvisoApp()">
+    <div class="modal-box" style="max-width:390px; width:92%; text-align:center; border:1px solid rgba(52,211,153,0.45); background:linear-gradient(180deg, #162229 0%, #101a20 100%); box-shadow:0 24px 60px rgba(0,0,0,0.65); border-radius:16px; padding:22px 20px;">
+      <div id="app-info-notice-icon" style="width:46px; height:46px; margin:0 auto 12px; border-radius:14px; background:rgba(0,168,132,0.16); border:1px solid rgba(52,211,153,0.35); display:flex; align-items:center; justify-content:center; font-size:1.35rem; color:#34d399;">
+        🔥
+      </div>
+      <h3 id="app-info-notice-title" style="margin:0 0 8px; font-size:1.08rem; color:#f1f5f9; font-weight:700;">Aviso</h3>
+      <p id="app-info-notice-text" style="margin:0 0 18px; font-size:0.9rem; color:#cbd5e1; line-height:1.5;">
+        Esta foto privada ya no está disponible.
+      </p>
+      <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+        <button class="btn" style="background:#26353e; color:#e2e8f0; padding:10px 18px; border-radius:10px; width:auto; min-width:120px; font-weight:600;" onclick="cerrarAvisoApp()">Entendido</button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL INFORMATIVO SALA GENERAL (SOLO SOFI ESCRIBE) -->
   <div id="general-room-notice-modal" class="modal hidden" style="z-index: 9998;" onclick="if(event.target===this) cerrarAvisoSalaGeneral()">
     <div class="modal-box" style="max-width:390px; width:92%; text-align:center; border:1px solid rgba(52,211,153,0.45); background:linear-gradient(180deg, #162229 0%, #101a20 100%); box-shadow:0 24px 60px rgba(0,0,0,0.65); border-radius:16px; padding:22px 20px;">
@@ -1518,7 +1535,7 @@
       window.removeEventListener("touchcancel", liberarAntes);
 
       if (error || !data?.signedUrl) {
-        alert("Esta foto privada ya no está disponible.");
+        abrirAvisoApp("Foto privada no disponible", "Esta foto privada ya no está disponible.", "🔥");
         return;
       }
       if (!presionado) return;
@@ -2410,6 +2427,29 @@
         const inp = document.getElementById("msg-input");
         if (inp) inp.blur();
         abrirAvisoSalaGeneral(true);
+      }
+    }
+
+
+    function abrirAvisoApp(titulo, mensaje, icono = "ℹ️") {
+      const titleEl = document.getElementById("app-info-notice-title");
+      const textEl = document.getElementById("app-info-notice-text");
+      const iconEl = document.getElementById("app-info-notice-icon");
+      const modal = document.getElementById("app-info-notice-modal");
+      if (titleEl) titleEl.textContent = titulo || "Aviso";
+      if (textEl) textEl.textContent = mensaje || "";
+      if (iconEl) iconEl.textContent = icono || "ℹ️";
+      if (modal) {
+        modal.classList.remove("hidden");
+        modal.style.display = "flex";
+      }
+    }
+
+    function cerrarAvisoApp() {
+      const modal = document.getElementById("app-info-notice-modal");
+      if (modal) {
+        modal.classList.add("hidden");
+        modal.style.display = "";
       }
     }
 
