@@ -53,21 +53,25 @@
       <div class="field">
         <label>País</label>
         <select id="reg-pais" onchange="toggleCiudad()">
-          <option value="Colombia">Colombia</option>
+          <option value="">Selecciona tu país...</option>
+          <option value="Estados Unidos">Estados Unidos (USD)</option>
+          <option value="España">España (EUR)</option>
+          <option value="Alemania">Alemania (EUR)</option>
+          <option value="Francia">Francia (EUR)</option>
+          <option value="Italia">Italia (EUR)</option>
+          <option value="Canadá">Canadá</option>
+          <option value="Reino Unido">Reino Unido</option>
           <option value="México">México</option>
-          <option value="Argentina">Argentina</option>
-          <option value="España">España</option>
-          <option value="Estados Unidos">Estados Unidos</option>
           <option value="Chile">Chile</option>
           <option value="Perú">Perú</option>
-          <option value="Venezuela">Venezuela</option>
-          <option value="Ecuador">Ecuador</option>
+          <option value="Argentina">Argentina</option>
+          <option value="Colombia">Colombia</option>
           <option value="Otro">Otro país</option>
         </select>
       </div>
       <div class="field" id="ciudad-group">
-        <label>Ciudad (Colombia)</label>
-        <input type="text" id="reg-ciudad" placeholder="Ej: Barranquilla" />
+        <label id="ciudad-label">Ciudad</label>
+        <input type="text" id="reg-ciudad" placeholder="Ej: Miami, Madrid, Bogotá..." />
       </div>
       <div class="field">
         <label>Foto de tu cara (obligatoria)</label>
@@ -775,7 +779,22 @@
 
     function toggleCiudad() {
       const pais = document.getElementById("reg-pais").value;
-      document.getElementById("ciudad-group").classList.toggle("hidden", pais !== "Colombia");
+      const ciudadGroup = document.getElementById("ciudad-group");
+      const ciudadLabel = document.getElementById("ciudad-label");
+      const ciudadInput = document.getElementById("reg-ciudad");
+      if (!pais) {
+        ciudadGroup.classList.add("hidden");
+        return;
+      }
+      ciudadGroup.classList.remove("hidden");
+      if (ciudadLabel) {
+        ciudadLabel.textContent = "Ciudad";
+      }
+      if (ciudadInput) {
+        ciudadInput.placeholder = pais === "Estados Unidos"
+          ? "Ej: Miami, Houston, New York"
+          : (pais === "España" ? "Ej: Madrid, Barcelona, Valencia" : "Escribe tu ciudad");
+      }
     }
 
     async function handleAuth() {
@@ -802,8 +821,8 @@
         const selfieFile = document.getElementById("reg-selfie").files[0];
         const aceptoNormas = Boolean(document.getElementById("reg-acepto-normas")?.checked);
 
-        if (!nombre || !primer_apellido || !edad || edad < 13 || (pais === "Colombia" && !ciudad)) {
-          errEl.textContent = "Completa todos los campos obligatorios correctamente.";
+        if (!nombre || !primer_apellido || !edad || edad < 13 || !pais || !ciudad) {
+          errEl.textContent = "Completa todos los campos obligatorios (incluyendo país y ciudad).";
           return;
         }
         if (!selfieFile) {
@@ -844,7 +863,7 @@
               primer_apellido,
               edad,
               pais,
-              ciudad,
+              ciudad: ciudad || null,
               selfie_path: selfiePath,
               acepto_politicas: true,
               acepto_politicas_en: new Date().toISOString()
