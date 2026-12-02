@@ -941,7 +941,7 @@
 
         await cargarSofiYContactos();
         await cargarConfig();
-        await sincronizarOrdenesPases();
+        await Promise.all([sincronizarOrdenesPases(), sincronizarHistorialLlamadas()]);
         actualizarModoUI();
 
         if (chatMode === "private") {
@@ -1074,7 +1074,7 @@
       if (typeof emitActivity === "function") emitActivity(null);
       selectedPrivatePeerId = peerId || "";
       guardarPantallaActual();
-      await sincronizarOrdenesPases();
+      await Promise.all([sincronizarOrdenesPases(), sincronizarHistorialLlamadas()]);
       actualizarUIEmision();
       if (typeof renderActivityIndicator === "function") {
         renderActivityIndicator();
@@ -1207,17 +1207,15 @@
       }
 
       if (btnVid) {
-        if (esAdmin && appConfig.video_activa && esPrivado && tieneDestinoPrivado) {
+        const yaLlamado = (esAdmin && tieneDestinoPrivado) ? usuarioYaCompletadoPrevia10s(peerId) : false;
+        if (esAdmin && appConfig.video_activa && esPrivado && tieneDestinoPrivado && !yaLlamado) {
           btnVid.classList.remove("hidden");
-          const yaLlamado = usuarioYaCompletadoPrevia10s(peerId);
-          const bloqueado = sofiEnLlamada || yaLlamado;
+          const bloqueado = Boolean(sofiEnLlamada);
           btnVid.disabled = bloqueado;
           btnVid.classList.toggle("video-on", !bloqueado);
           btnVid.style.opacity = bloqueado ? "0.55" : "1";
           btnVid.style.cursor = bloqueado ? "not-allowed" : "pointer";
-          btnVid.textContent = sofiEnLlamada
-            ? "📹 En llamada..."
-            : (yaLlamado ? "📹 Ya llamado" : "📹 Video 10s");
+          btnVid.textContent = sofiEnLlamada ? "📹 En llamada..." : "📹 Video 10s";
         } else {
           btnVid.classList.add("hidden");
           btnVid.classList.remove("video-on");
@@ -1638,7 +1636,11 @@
       return historialLlamadasCache.some((item) =>
         String(item.user_id) === target &&
         item.tipo_llamada === "previa_10s" &&
-        (item.estado === "completada" || Number(item.segundos_vistos || 0) >= 10)
+        (
+          item.estado === "completada" ||
+          item.estado === "aceptada" ||
+          Number(item.segundos_vistos || 0) >= 10
+        )
       );
     }
 
