@@ -314,6 +314,7 @@
 
     let chatMode = "group";
     let sofiAdminProfile = null;
+    let perfilesPorId = {};
     let selectedPrivatePeerId = "";
     let sofiEnLlamada = false;
     let sofiCallTargetId = "";
@@ -980,6 +981,10 @@
 
         select.innerHTML = '<option value="">Selecciona un miembro...</option>';
         const lista = miembros || [];
+        perfilesPorId = {};
+        lista.forEach((m) => {
+          perfilesPorId[String(m.id)] = m;
+        });
         lista.forEach((m) => {
           const opt = document.createElement("option");
           opt.value = m.id;
@@ -1709,6 +1714,28 @@
       }
     }
 
+    async function resolverPerfilesHistorial(listaHistorial) {
+      const idsFaltantes = [...new Set(
+        (listaHistorial || [])
+          .map((h) => String(h.user_id || "").trim())
+          .filter((uid) => uid && !perfilesPorId[uid])
+      )];
+      if (!idsFaltantes.length) return;
+      try {
+        const { data, error } = await sb
+          .from("perfiles")
+          .select("id, nombre, primer_apellido, pais, ciudad")
+          .in("id", idsFaltantes);
+        if (!error && Array.isArray(data)) {
+          data.forEach((p) => {
+            perfilesPorId[String(p.id)] = p;
+          });
+        }
+      } catch (e) {
+        console.warn("No se pudieron cargar perfiles del historial:", e);
+      }
+    }
+
     async function abrirHistorialLlamadas() {
       const modal = document.getElementById("call-history-modal");
       const listEl = document.getElementById("call-history-list");
@@ -1721,6 +1748,9 @@
         listEl.innerHTML = '<div style="color:#94a3b8;padding:10px;">Aún no hay llamadas registradas en tu historial.</div>';
         return;
       }
+
+      await resolverPerfilesHistorial(historialLlamadasCache);
+      const esAdmin = currentProfile?.rol === "admin";
 
       listEl.innerHTML = historialLlamadasCache.map((h) => {
         const tipoTexto = h.tipo_llamada === "previa_10s"
@@ -1738,9 +1768,29 @@
         });
         const vistos = Number(h.segundos_vistos || 0);
         const objetivo = Number(h.duracion_objetivo_seg || 10);
+
+        const uidStr = String(h.user_id || "");
+        const prof = perfilesPorId[uidStr];
+        const nombreUsuario = prof
+          ? `${prof.nombre || ""} ${prof.primer_apellido || ""}`.trim()
+          : (uidStr ? `Usuario (${uidStr.slice(0, 8)}...)` : "Usuario");
+        const ubicacion = prof
+          ? (prof.ciudad ? `${prof.ciudad}, ${prof.pais || ""}` : (prof.pais || ""))
+          : "";
+
+        const usuarioHtml = esAdmin
+          ? `<div style="color:#e2e8f0;font-size:0.8rem;margin-top:3px;">👤 Con: <strong>${escapeHtml(nombreUsuario)}</strong>${ubicacion ? ` <span style="color:#94a3b8;">(${escapeHtml(ubicacion)})</span>` : ""}</div>`
+          : "";
+
+        const btnChatHtml = (esAdmin && uidStr)
+          ? `<button class="btn" style="padding:5px 9px;font-size:0.75rem;margin-top:6px;background:#0284c7;width:auto;" onclick="cerrarHistorialLlamadas(); irAChatYLlamarPase('${escapeHtml(uidStr)}');">Abrir chat</button>`
+          : "";
+
         return `<div style="background:#202c33;padding:9px 10px;border-radius:8px;margin-bottom:8px;">
           <div><strong>${escapeHtml(tipoTexto)}</strong> • ${estadoBadge}</div>
+          ${usuarioHtml}
           <div style="color:#cbd5e1;font-size:0.78rem;margin-top:3px;">Tiempo visto: <strong>${vistos}s</strong> / ${objetivo}s • ${fecha}</div>
+          ${btnChatHtml}
         </div>`;
       }).join("");
     }
