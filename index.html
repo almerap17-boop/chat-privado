@@ -169,7 +169,7 @@
         oninput="notifyTyping()"
         onkeydown="if(event.key==='Enter') enviarMensaje()"
       />
-      <button class="send-btn" onclick="enviarMensaje()">Enviar</button>
+      <button id="btn-send" class="send-btn" onclick="enviarMensaje()">Enviar</button>
     </div>
   </div>
 
@@ -943,6 +943,11 @@
         await Promise.all([sincronizarOrdenesPases(), sincronizarHistorialLlamadas()]);
         actualizarModoUI();
 
+        if (chatMode !== "private" && currentProfile?.rol !== "admin") {
+          alert("Solo Sofi puede publicar mensajes en la sala general. Cambia a 🔒 Privado con Sofi para escribir.");
+          return;
+        }
+
         if (chatMode === "private") {
           await cargarMensajesPrivados();
         } else {
@@ -1036,9 +1041,27 @@
         peerSelect.classList.add("hidden");
       }
 
-      msgInput.placeholder = esPrivado
-        ? "Escribe un mensaje privado..."
-        : "Escribe un mensaje en la sala...";
+      const esAdmin = currentProfile?.rol === "admin";
+      const puedeEscribirEnModoActual = esPrivado || esAdmin;
+      const sendBtn = document.getElementById("btn-send");
+
+      if (msgInput) {
+        msgInput.disabled = !puedeEscribirEnModoActual;
+        msgInput.readOnly = !puedeEscribirEnModoActual;
+        msgInput.style.opacity = puedeEscribirEnModoActual ? "1" : "0.6";
+        msgInput.style.cursor = puedeEscribirEnModoActual ? "text" : "not-allowed";
+        msgInput.placeholder = esPrivado
+          ? "Escribe un mensaje privado..."
+          : (esAdmin
+            ? "Escribe un anuncio en la sala general..."
+            : "Solo Sofi puede escribir en la sala general · Usa Privado con Sofi");
+      }
+
+      if (sendBtn) {
+        sendBtn.disabled = !puedeEscribirEnModoActual;
+        sendBtn.style.opacity = puedeEscribirEnModoActual ? "1" : "0.55";
+        sendBtn.style.cursor = puedeEscribirEnModoActual ? "pointer" : "not-allowed";
+      }
 
       actualizarUIEmision();
     }
