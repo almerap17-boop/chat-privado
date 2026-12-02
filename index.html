@@ -114,6 +114,24 @@
     </div>
   </div>
 
+
+  <!-- MODAL INFORMATIVO SALA GENERAL (SOLO SOFI ESCRIBE) -->
+  <div id="general-room-notice-modal" class="modal hidden" style="z-index: 9998;" onclick="if(event.target===this) cerrarAvisoSalaGeneral()">
+    <div class="modal-box" style="max-width:390px; width:92%; text-align:center; border:1px solid rgba(52,211,153,0.45); background:linear-gradient(180deg, #162229 0%, #101a20 100%); box-shadow:0 24px 60px rgba(0,0,0,0.65); border-radius:16px; padding:22px 20px;">
+      <div style="width:46px; height:46px; margin:0 auto 12px; border-radius:14px; background:rgba(0,168,132,0.16); border:1px solid rgba(52,211,153,0.35); display:flex; align-items:center; justify-content:center; font-size:1.35rem; color:#34d399;">
+        🔒
+      </div>
+      <h3 style="margin:0 0 8px; font-size:1.08rem; color:#f1f5f9; font-weight:700;">Sala general solo lectura</h3>
+      <p id="general-room-notice-text" style="margin:0 0 18px; font-size:0.9rem; color:#cbd5e1; line-height:1.5;">
+        Solo Sofi puede publicar mensajes en la sala general. Cambia a <strong style="color:#34d399;">🔒 Privado con Sofi</strong> para escribir.
+      </p>
+      <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+        <button class="btn" style="flex:1; min-width:140px; padding:10px 14px; border-radius:10px; font-weight:600;" onclick="irAPrivadoDesdeAvisoSalaGeneral()">Ir a Privado con Sofi</button>
+        <button class="btn" style="background:#26353e; color:#e2e8f0; padding:10px 14px; border-radius:10px; width:auto;" onclick="cerrarAvisoSalaGeneral()">Entendido</button>
+      </div>
+    </div>
+  </div>
+
   <!-- PANTALLA PRINCIPAL DEL CHAT -->
   <div id="app-screen" class="hidden">
     <header>
@@ -162,14 +180,21 @@
         🔥 Foto 1x
         <input type="file" id="foto-input" accept="image/*" style="display:none;" onchange="enviarFotoUnica(event)" />
       </label>
-      <input
-        type="text"
-        id="msg-input"
-        placeholder="Escribe un mensaje en la sala..."
-        oninput="notifyTyping()"
-        onkeydown="if(event.key==='Enter') enviarMensaje()"
-      />
-      <button id="btn-send" class="send-btn" onclick="enviarMensaje()">Enviar</button>
+      <div id="msg-input-wrap" style="position:relative; flex:1; display:flex; align-items:center;" onclick="manejarIntentoEscrituraSalaGeneral(event)">
+        <input
+          type="text"
+          id="msg-input"
+          style="width:100%;"
+          placeholder="Escribe un mensaje en la sala..."
+          oninput="notifyTyping()"
+          onkeydown="if(event.key==='Enter') enviarMensaje()"
+        />
+        <div id="msg-locked-overlay" class="hidden" title="Solo Sofi puede escribir en la sala general" style="position:absolute; inset:0; cursor:pointer; z-index:2; background:transparent;"></div>
+      </div>
+      <div id="send-btn-wrap" style="position:relative; display:inline-flex;" onclick="manejarIntentoEscrituraSalaGeneral(event)">
+        <button id="btn-send" class="send-btn" onclick="enviarMensaje()">Enviar</button>
+        <div id="send-locked-overlay" class="hidden" title="Solo Sofi puede escribir en la sala general" style="position:absolute; inset:0; cursor:pointer; z-index:2; background:transparent;"></div>
+      </div>
     </div>
   </div>
 
@@ -944,8 +969,7 @@
         actualizarModoUI();
 
         if (chatMode !== "private" && currentProfile?.rol !== "admin") {
-          alert("Solo Sofi puede publicar mensajes en la sala general. Cambia a 🔒 Privado con Sofi para escribir.");
-          return;
+          abrirAvisoSalaGeneral();
         }
 
         if (chatMode === "private") {
@@ -1045,22 +1069,33 @@
       const puedeEscribirEnModoActual = esPrivado || esAdmin;
       const sendBtn = document.getElementById("btn-send");
 
+      const msgLockedOverlay = document.getElementById("msg-locked-overlay");
+      const sendLockedOverlay = document.getElementById("send-locked-overlay");
+      const bloqueadoPorSalaGeneral = !puedeEscribirEnModoActual;
+
+      if (msgLockedOverlay) {
+        msgLockedOverlay.classList.toggle("hidden", !bloqueadoPorSalaGeneral);
+      }
+      if (sendLockedOverlay) {
+        sendLockedOverlay.classList.toggle("hidden", !bloqueadoPorSalaGeneral);
+      }
+
       if (msgInput) {
-        msgInput.disabled = !puedeEscribirEnModoActual;
-        msgInput.readOnly = !puedeEscribirEnModoActual;
-        msgInput.style.opacity = puedeEscribirEnModoActual ? "1" : "0.6";
-        msgInput.style.cursor = puedeEscribirEnModoActual ? "text" : "not-allowed";
+        msgInput.disabled = false;
+        msgInput.readOnly = bloqueadoPorSalaGeneral;
+        msgInput.style.opacity = puedeEscribirEnModoActual ? "1" : "0.65";
+        msgInput.style.cursor = puedeEscribirEnModoActual ? "text" : "pointer";
         msgInput.placeholder = esPrivado
           ? "Escribe un mensaje privado..."
           : (esAdmin
             ? "Escribe un anuncio en la sala general..."
-            : "Solo Sofi puede escribir en la sala general · Usa Privado con Sofi");
+            : "Solo Sofi puede escribir en la sala general · Toca aquí o usa Privado con Sofi");
       }
 
       if (sendBtn) {
-        sendBtn.disabled = !puedeEscribirEnModoActual;
-        sendBtn.style.opacity = puedeEscribirEnModoActual ? "1" : "0.55";
-        sendBtn.style.cursor = puedeEscribirEnModoActual ? "pointer" : "not-allowed";
+        sendBtn.disabled = false;
+        sendBtn.style.opacity = puedeEscribirEnModoActual ? "1" : "0.6";
+        sendBtn.style.cursor = "pointer";
       }
 
       actualizarUIEmision();
@@ -1295,6 +1330,10 @@
 
     async function enviarMensaje() {
       try {
+        if (chatMode !== "private" && currentProfile?.rol !== "admin") {
+          abrirAvisoSalaGeneral(true);
+          return;
+        }
         const input = document.getElementById("msg-input");
         const texto = input.value.trim();
         if (!texto || !currentUser) return;
@@ -2334,6 +2373,44 @@
         await desconectarTiempoReal();
       }
       await sb.auth.signOut();
+    }
+
+
+    let ultimoAvisoSalaGeneralMs = 0;
+    function abrirAvisoSalaGeneral(forzar = false) {
+      const ahora = Date.now();
+      if (!forzar && ahora - ultimoAvisoSalaGeneralMs < 300) return;
+      ultimoAvisoSalaGeneralMs = ahora;
+      const modal = document.getElementById("general-room-notice-modal");
+      if (modal) {
+        modal.classList.remove("hidden");
+        modal.style.display = "flex";
+      }
+    }
+
+    function cerrarAvisoSalaGeneral() {
+      const modal = document.getElementById("general-room-notice-modal");
+      if (modal) {
+        modal.classList.add("hidden");
+        modal.style.display = "";
+      }
+    }
+
+    async function irAPrivadoDesdeAvisoSalaGeneral() {
+      cerrarAvisoSalaGeneral();
+      await cambiarModoChat("private");
+    }
+
+    function manejarIntentoEscrituraSalaGeneral(ev) {
+      if (chatMode !== "private" && currentProfile?.rol !== "admin") {
+        if (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+        const inp = document.getElementById("msg-input");
+        if (inp) inp.blur();
+        abrirAvisoSalaGeneral(true);
+      }
     }
 
     function escapeHtml(str) {
