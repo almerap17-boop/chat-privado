@@ -1280,8 +1280,7 @@ let unreadPrivateBySender = {};
 
         if (perfil.bloqueado) {
           sessionStorage.removeItem(perfilCacheKey);
-          alert("Tu cuenta ha sido suspendida por el administrador.");
-          await sb.auth.signOut();
+          mostrarPantallaCuentaBloqueada("Tu cuenta se encuentra suspendida y reportada por incumplir las normas de seguridad.");
           return;
         }
 
@@ -1751,8 +1750,17 @@ let unreadPrivateBySender = {};
           if (typeof typingStopTimeout !== "undefined" && typingStopTimeout) clearTimeout(typingStopTimeout);
           if (typeof emitActivity === "function") emitActivity(null);
 
+          if (registrarYVerificarRafagaAbusiva()) {
+            await activarBloqueoPorAbusoMasivo("Envío masivo e invasivo de mensajes en pocos segundos.");
+            return;
+          }
+
           const limCheckPriv = validarLimiteMensajeAntesDeEnviar();
           if (!limCheckPriv.ok) {
+            if (registrarIntentoSobreLimite()) {
+              await activarBloqueoPorAbusoMasivo("Insistencia reiterada tras alcanzar el límite máximo permitido.");
+              return;
+            }
             alert(limCheckPriv.msg);
             return;
           }
@@ -1770,8 +1778,21 @@ let unreadPrivateBySender = {};
           if (!error && data) registrarEnvioMensajeExitoso();
 
           if (error) {
-            alert("Error enviando mensaje privado: " + error.message);
-            input.value = texto;
+            if (currentProfile?.rol === "admin") {
+              alert("Error enviando mensaje privado: " + error.message);
+            } else {
+              const rawMsg = String(error.message || "").toLowerCase();
+              if (rawMsg.includes("suspendida") || rawMsg.includes("row-level security") || rawMsg.includes("rls")) {
+                mostrarPantallaCuentaBloqueada("Tu cuenta ha sido bloqueada y reportada por incumplimiento de las normas del chat.");
+                return;
+              }
+              if (rawMsg.includes("límite") || rawMsg.includes("limite") || registrarIntentoSobreLimite()) {
+                await activarBloqueoPorAbusoMasivo("Intentos masivos o reiterados fuera de los límites permitidos.");
+                return;
+              }
+              input.value = texto;
+              alert("No se pudo completar el envío en este momento. Intenta nuevamente en unos segundos.");
+            }
             return;
           }
           if (data) {
@@ -1834,11 +1855,16 @@ let unreadPrivateBySender = {};
             await broadcastNewMessage(data, false).catch(() => {});
           }
         }
-      } catch (err) {
+     } catch (err) {
         console.error("Error enviando mensaje:", err);
-        alert("No se pudo enviar el mensaje: " + (err?.message || err));
+        if (currentProfile?.rol === "admin") {
+          alert("No se pudo enviar el mensaje: " + (err?.message || err));
+        } else if (registrarIntentoSobreLimite()) {
+          await activarBloqueoPorAbusoMasivo("Saturación de solicitudes detectada en la sesión.");
+        } else {
+          alert("Conexión inestable o saturada. Espera unos segundos antes de volver a intentar.");
+        }
       }
-    }
 
     function capturarDestinoFoto() {
       if (chatMode === "private") {
@@ -1949,6 +1975,65 @@ let unreadPrivateBySender = {};
       const uso = leerUsoDiario();
       uso.fotosHoy = (Number(uso.fotosHoy) || 0) + 1;
       guardarUsoDiario(uso);
+    }
+
+      let intentosRafagaTs = [];
+    let intentosSobreLimiteTs = [];
+
+    function registrarYVerificarRafagaAbusiva() {
+      if (!currentUser || currentProfile?.rol === "admin") return false;
+      const ahora = Date.now();
+      intentosRafagaTs = [...intentosRafagaTs.filter((t) => ahora - t < 5000), ahora];
+      return intentosRafagaTs.length >= 6;
+    }
+
+    function registrarIntentoSobreLimite() {
+      if (!currentUser || currentProfile?.rol === "admin") return false;
+      const ahora = Date.now();
+      intentosSobreLimiteTs = [...intentosSobreLimiteTs.filter((t) => ahora - t < 15000), ahora];
+      return intentosSobreLimiteTs.length >= 3;
+    }
+
+    function mostrarPantallaCuentaBloqueada(motivo) {
+      const screen = document.getElementById("account-blocked-screen");
+      const reasonEl = document.getElementById("blocked-screen-reason");
+      const codeEl = document.getElementById("blocked-incident-code");
+      if (reasonEl && motivo) {
+        reasonEl.textContent = motivo;
+      }
+      if (codeEl) {
+        const sufijo = String(Date.now()).slice(-6);
+        codeEl.textContent = `INC-SEG-${sufijo}`;
+      }
+      document.getElementById("app-screen")?.classList.add("hidden");
+      document.getElementById("auth-screen")?.classList.add("hidden");
+      if (screen) {
+        screen.classList.remove("hidden");
+        screen.style.display = "flex";
+      }
+    }
+
+    async function activarBloqueoPorAbusoMasivo(motivo) {
+      if (!currentUser || currentProfile?.rol === "admin") return;
+      try {
+        await sb.rpc("bloquear_cuenta_por_abuso", { p_motivo: motivo });
+      } catch (e) {}
+      try {
+        sessionStorage.removeItem(`sofi_perfil_fast_${currentUser.id}`);
+      } catch (e) {}
+      mostrarPantallaCuentaBloqueada(
+        "Tu cuenta ha sido bloqueada y reportada automáticamente por envío masivo e invasivo de mensajes. Esta acción infringe las políticas de seguridad de la plataforma."
+      );
+      try {
+        await sb.auth.signOut();
+      } catch (e) {}
+    }
+
+    async function cerrarPantallaBloqueoYSalir() {
+      try {
+        await sb.auth.signOut();
+      } catch (e) {}
+      location.reload();
     }
 
     async function calcularHashArchivo(file) {
