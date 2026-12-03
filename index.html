@@ -404,7 +404,7 @@ let unreadPrivateBySender = {};
     const recentToastTimestamps = new Map();
     const shownOnceSessionKeys = new Set();
 
-    function mostrarNotificacionFlotante({ senderId, senderName, previewText, isPrivate = true, dedupKey = "", oncePerSession = false }) {
+    function mostrarNotificacionFlotante({ senderId, senderName, previewText, isPrivate = true, dedupKey = "", oncePerSession = false, liveEvent = false }) {
       const stack = document.getElementById("live-toast-stack");
       if (!stack) return;
 
@@ -413,7 +413,7 @@ let unreadPrivateBySender = {};
         dedupKey || `${isPrivate ? "priv" : "grp"}_${senderId || ""}_${senderName || ""}_${previewText || ""}`
       );
 
-      if (oncePerSession) {
+      if (oncePerSession && !liveEvent) {
         const sessionKey = `session_${currentUser?.id || "anon"}_${claveToast}`;
         if (shownOnceSessionKeys.has(sessionKey)) {
           return;
@@ -421,8 +421,9 @@ let unreadPrivateBySender = {};
         shownOnceSessionKeys.add(sessionKey);
       }
 
+      const ventanaAntiDuplicado = liveEvent ? 1500 : 15000;
       const ultimoTs = recentToastTimestamps.get(claveToast) || 0;
-      if (ahora - ultimoTs < 15000) {
+      if (ahora - ultimoTs < ventanaAntiDuplicado) {
         return;
       }
       recentToastTimestamps.set(claveToast, ahora);
@@ -2758,6 +2759,24 @@ let unreadPrivateBySender = {};
       if (document.visibilityState === "visible" && chatMode === "private" && currentUser) {
         const peerId = obtenerDestinatarioPrivadoId();
         if (peerId) limpiarNoLeidosDePeer(peerId);
+      }
+    });
+
+    window.addEventListener("beforeunload", () => {
+      if (typeof rtChannel !== "undefined" && rtChannel && currentUser) {
+        const nombreActual = `${currentProfile?.nombre || ""} ${currentProfile?.primer_apellido || ""}`.trim() || "Miembro";
+        try {
+          rtChannel.send({
+            type: "broadcast",
+            event: "presence_event",
+            payload: {
+              user_id: String(currentUser.id),
+              user_name: nombreActual,
+              status: "offline",
+              ts: Date.now()
+            }
+          });
+        } catch (e) {}
       }
     });
 
