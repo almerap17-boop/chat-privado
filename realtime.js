@@ -3,12 +3,48 @@ let typingStopTimeout = null;
 let remoteTypingMap = new Map();
 let isPhotoUploading = false;
 let activityCleanupInterval = null;
+let onlineUsersSet = new Set();
+let seenPrivateMsgIds = new Set();
 
-function setTypingIndicatorText(text) {
+function setConnectionStatusPill(isOnline, customLabel = null) {
+  const pill = document.getElementById("live-connection-pill");
+  const label = document.getElementById("live-connection-label");
+  if (!pill || !label) return;
+  pill.classList.toggle("conn-online", Boolean(isOnline));
+  pill.classList.toggle("conn-offline", !isOnline);
+  if (customLabel) {
+    label.textContent = customLabel;
+  } else {
+    label.textContent = isOnline ? "Conectado" : "Desconectado";
+  }
+}
+
+function isUserOnline(userId) {
+  if (!userId) return false;
+  return onlineUsersSet.has(String(userId));
+}
+
+function setTypingIndicatorHtml(htmlContent) {
   const el = document.getElementById("typing-indicator");
+  const contentEl = document.getElementById("typing-indicator-content");
   if (!el) return;
-  el.textContent = text || "";
-  el.classList.toggle("active", Boolean(text));
+  const hasContent = Boolean(htmlContent && htmlContent.trim().length > 0);
+  if (contentEl) {
+    contentEl.innerHTML = htmlContent || "";
+  } else {
+    el.innerHTML = htmlContent || "";
+  }
+  el.classList.toggle("active", hasContent);
+}
+
+function buildTypingBubbleHtml(labelText, isSofi = false) {
+  const safe = typeof escapeHtml === "function" ? escapeHtml(labelText) : labelText;
+  return `
+    <span class="typing-pill ${isSofi ? "typing-sofi" : "typing-peer"}">
+      <span class="typing-dots"><span></span><span></span><span></span></span>
+      <span>${safe}</span>
+    </span>
+  `;
 }
 
 function getActivePrivatePeerId() {
@@ -24,65 +60,70 @@ function getCurrentChatMode() {
 
 function renderActivityIndicator() {
   if (!currentUser) {
-    setTypingIndicatorText("");
+    setTypingIndicatorHtml("");
     return;
   }
 
   const now = Date.now();
   const modeNow = getCurrentChatMode();
-  const peerIdNow = getActivePrivatePeerId();
+  const peerIdNow = String(getActivePrivatePeerId() || "");
+  const isAdminNow = typeof currentProfile !== "undefined" && currentProfile?.rol === "admin";
 
   if (isPhotoUploading && modeNow === "private" && peerIdNow) {
-    setTypingIndicatorText("Enviando foto...");
+    setTypingIndicatorHtml(buildTypingBubbleHtml("Enviando foto...", isAdminNow));
     return;
   }
 
-  const typingNames = [];
-  const photoNames = [];
+  const typingEntries = [];
+  const photoEntries = [];
 
   for (const [uid, info] of remoteTypingMap.entries()) {
-    if (!info || uid === currentUser.id) continue;
+    if (!info || String(uid) === String(currentUser.id)) continue;
     if (now - info.ts > 4500) {
       remoteTypingMap.delete(uid);
       continue;
     }
 
     const scope = info.scope || "group";
+    const isSenderSofi = typeof sofiAdminProfile !== "undefined" && sofiAdminProfile?.id && String(uid) === String(sofiAdminProfile.id);
 
     if (modeNow === "group") {
       if (scope === "group" && info.activity === "typing" && info.name) {
-        typingNames.push(info.name);
+        typingEntries.push({ name: info.name, isSofi: isSenderSofi });
       }
     } else if (modeNow === "private") {
       if (
         scope === "private" &&
         peerIdNow &&
-        uid === peerIdNow &&
-        info.targetId === currentUser.id &&
+        String(uid) === peerIdNow &&
+        String(info.targetId) === String(currentUser.id) &&
         info.name
       ) {
         if (info.activity === "uploading_photo") {
-          photoNames.push(info.name);
+          photoEntries.push({ name: info.name, isSofi: isSenderSofi });
         } else if (info.activity === "typing") {
-          typingNames.push(info.name);
+          typingEntries.push({ name: info.name, isSofi: isSenderSofi });
         }
       }
     }
   }
 
-  if (photoNames.length > 0) {
-    setTypingIndicatorText(`${photoNames[0]} está enviando foto...`);
+  if (photoEntries.length > 0) {
+    const first = photoEntries[0];
+    setTypingIndicatorHtml(buildTypingBubbleHtml(`${first.name} está enviando foto...`, first.isSofi));
     return;
   }
 
-  if (typingNames.length === 0) {
-    setTypingIndicatorText("");
-  } else if (typingNames.length === 1) {
-    setTypingIndicatorText(`${typingNames[0]} está escribiendo...`);
-  } else if (typingNames.length === 2) {
-    setTypingIndicatorText(`${typingNames[0]} y ${typingNames[1]} están escribiendo...`);
+  if (typingEntries.length === 0) {
+    setTypingIndicatorHtml("");
+  } else if (typingEntries.length === 1) {
+    const one = typingEntries[0];
+    const displayLabel = !isAdminNow && one.isSofi ? "Sofi está escribiendo..." : `${one.name} está escribiendo...`;
+    setTypingIndicatorHtml(buildTypingBubbleHtml(displayLabel, one.isSofi));
+  } else if (typingEntries.length === 2) {
+    setTypingIndicatorHtml(buildTypingBubbleHtml(`${typingEntries[0].name} y ${typingEntries[1].name} están escribiendo...`, false));
   } else {
-    setTypingIndicatorText(`${typingNames.length} personas están escribiendo...`);
+    setTypingIndicatorHtml(buildTypingBubbleHtml(`${typingEntries.length} personas están escribiendo...`, false));
   }
 }
 
@@ -198,10 +239,100 @@ async function manejarMensajePrivadoEntrante(msg) {
   remoteTypingMap.delete(msg.remitente_id);
   renderActivityIndicator();
 
+  const esParaMi = String(msg.destinatario_id) === String(currentUser.id);
+  const peerActivo = String(getActivePrivatePeerId() || "");
+  const viendoEstaConversacion =
+    getCurrentChatMode() === "private" &&
+    typeof coincideConversacionPrivada === "function" &&
+    coincideConversacionPrivada(msg) &&
+    document.visibilityState === "visible";
+
+  if (msg.id) {
+    const dedupKey = `pmsg_${msg.id}`;
+    if (!seenPrivateMsgIds.has(dedupKey)) {
+      seenPrivateMsgIds.add(dedupKey);
+      if (seenPrivateMsgIds.size > 400) {
+        const firstKey = seenPrivateMsgIds.values().next().value;
+        seenPrivateMsgIds.delete(firstKey);
+      }
+
+      if (esParaMi && !viendoEstaConversacion) {
+        const remKey = String(msg.remitente_id);
+        if (typeof unreadPrivateBySender !== "undefined") {
+          unreadPrivateBySender[remKey] = (Number(unreadPrivateBySender[remKey]) || 0) + 1;
+        }
+        if (typeof actualizarBadgesNoLeidos === "function") {
+          actualizarBadgesNoLeidos();
+        }
+
+        let nombreRem = "Un usuario";
+        if (typeof perfilesPorId !== "undefined" && perfilesPorId[remKey]) {
+          nombreRem = `${perfilesPorId[remKey].nombre || ""} ${perfilesPorId[remKey].primer_apellido || ""}`.trim() || nombreRem;
+        } else if (typeof sb !== "undefined") {
+          try {
+            const { data: prof } = await sb
+              .from("perfiles")
+              .select("id, nombre, primer_apellido")
+              .eq("id", msg.remitente_id)
+              .single();
+            if (prof) {
+              if (typeof perfilesPorId !== "undefined") perfilesPorId[remKey] = prof;
+              nombreRem = `${prof.nombre || ""} ${prof.primer_apellido || ""}`.trim() || nombreRem;
+            }
+          } catch (e) {}
+        }
+
+        const vistaPrevia = msg.vista_unica
+          ? "🔥 Envió una foto privada de vista única (1x)"
+          : (msg.contenido || "Te envió un mensaje privado");
+
+        if (typeof mostrarNotificacionFlotante === "function") {
+          mostrarNotificacionFlotante({
+            senderId: remKey,
+            senderName: nombreRem,
+            previewText: vistaPrevia,
+            isPrivate: true
+          });
+        }
+      }
+    }
+  }
+
   if (getCurrentChatMode() === "private" && typeof coincideConversacionPrivada === "function") {
     if (coincideConversacionPrivada(msg) && typeof renderMensajePrivado === "function") {
       renderMensajePrivado(msg);
+      if (esParaMi && String(msg.remitente_id) === peerActivo && typeof limpiarNoLeidosDePeer === "function") {
+        limpiarNoLeidosDePeer(peerActivo);
+      }
     }
+  }
+}
+
+function syncPresenceFromChannel(ch) {
+  if (!ch || typeof ch.presenceState !== "function") return;
+  const state = ch.presenceState();
+  const nextOnline = new Set();
+
+  Object.values(state || {}).forEach((presences) => {
+    if (!Array.isArray(presences)) return;
+    presences.forEach((p) => {
+      if (p?.user_id) {
+        nextOnline.add(String(p.user_id));
+      }
+    });
+  });
+
+  if (currentUser?.id) {
+    nextOnline.add(String(currentUser.id));
+  }
+
+  onlineUsersSet = nextOnline;
+
+  if (typeof actualizarChipPresenciaPeer === "function") {
+    actualizarChipPresenciaPeer();
+  }
+  if (typeof refrescarOpcionesSelectorMiembros === "function") {
+    refrescarOpcionesSelectorMiembros();
   }
 }
 
@@ -215,10 +346,17 @@ async function desconectarTiempoReal() {
     activityCleanupInterval = null;
   }
   remoteTypingMap.clear();
+  onlineUsersSet.clear();
   isPhotoUploading = false;
-  setTypingIndicatorText("");
+  setTypingIndicatorHtml("");
+  if (typeof setConnectionStatusPill === "function") {
+    setConnectionStatusPill(false, "Desconectado");
+  }
 
   if (rtChannel && typeof sb !== "undefined") {
+    try {
+      await rtChannel.untrack();
+    } catch (e) {}
     try {
       await sb.removeChannel(rtChannel);
     } catch (e) {}
@@ -241,12 +379,45 @@ async function suscribirTiempoReal() {
   await desconectarTiempoReal();
   if (!currentUser || typeof sb === "undefined") return;
 
+  if (typeof setConnectionStatusPill === "function") {
+    setConnectionStatusPill(false, "Conectando...");
+  }
+
   const ch = sb.channel("sala-privada-realtime", {
-    config: { broadcast: { ack: false } }
+    config: {
+      broadcast: { ack: false },
+      presence: { key: String(currentUser.id) }
+    }
   });
   rtChannel = ch;
 
   rtChannel
+    .on("presence", { event: "sync" }, () => {
+      syncPresenceFromChannel(ch);
+    })
+    .on("presence", { event: "join" }, ({ key, newPresences }) => {
+      syncPresenceFromChannel(ch);
+      if (
+        typeof currentProfile !== "undefined" &&
+        currentProfile?.rol === "admin" &&
+        key &&
+        String(key) !== String(currentUser.id)
+      ) {
+        const p = Array.isArray(newPresences) ? newPresences[0] : null;
+        const nombre = p?.user_name || perfilesPorId?.[String(key)]?.nombre || "Un usuario";
+        if (typeof mostrarNotificacionFlotante === "function") {
+          mostrarNotificacionFlotante({
+            senderId: String(key),
+            senderName: nombre,
+            previewText: "🟢 Acaba de conectarse al chat en tiempo real",
+            isPrivate: true
+          });
+        }
+      }
+    })
+    .on("presence", { event: "leave" }, () => {
+      syncPresenceFromChannel(ch);
+    })
     .on("broadcast", { event: "new_message" }, async ({ payload }) => {
       if (!payload?.id || payload.destinatario_id) return;
       remoteTypingMap.delete(payload.autor_id);
@@ -394,7 +565,27 @@ async function suscribirTiempoReal() {
         }
       }
     )
-    .subscribe();
+    .subscribe(async (status) => {
+      if (status === "SUBSCRIBED") {
+        onlineUsersSet.add(String(currentUser.id));
+        if (typeof setConnectionStatusPill === "function") {
+          setConnectionStatusPill(true, "Conectado");
+        }
+        try {
+          await ch.track({
+            user_id: String(currentUser.id),
+            user_name: `${currentProfile?.nombre || ""} ${currentProfile?.primer_apellido || ""}`.trim() || "Miembro",
+            rol: currentProfile?.rol || "user",
+            online_at: new Date().toISOString()
+          });
+        } catch (e) {}
+        syncPresenceFromChannel(ch);
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        if (typeof setConnectionStatusPill === "function") {
+          setConnectionStatusPill(false, "Desconectado");
+        }
+      }
+    });
 
   activityCleanupInterval = setInterval(() => {
     if (remoteTypingMap.size > 0) {
