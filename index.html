@@ -8,6 +8,53 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="realtime.js"></script>
   <script src="https://unpkg.com/@zegocloud/zego-uikit-prebuilt/zego-uikit-prebuilt.js" crossorigin="anonymous"></script>
+  <style id="sofi-v6-styles">
+    @keyframes sofiSpin {
+      to { transform: rotate(360deg); }
+    }
+    .sofi-upload-modal-box {
+      max-width: 360px;
+      width: 90%;
+      text-align: center;
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      background: linear-gradient(180deg, #162229 0%, #0f181e 100%);
+      border-radius: 16px;
+      padding: 22px 18px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.68);
+    }
+    .sofi-spinner-wheel {
+      width: 44px;
+      height: 44px;
+      margin: 0 auto 14px;
+      border-radius: 50%;
+      border: 4px solid rgba(52, 211, 153, 0.2);
+      border-top-color: #34d399;
+      animation: sofiSpin 0.85s linear infinite;
+    }
+    .sofi-upload-title {
+      font-size: 1rem;
+      font-weight: 700;
+      color: #f1f5f9;
+      margin-bottom: 6px;
+    }
+    .sofi-upload-sub {
+      font-size: 0.84rem;
+      color: #cbd5e1;
+      line-height: 1.45;
+    }
+    .sofi-quota-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.74rem;
+      color: #cbd5e1;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 999px;
+      padding: 4px 10px;
+      margin-top: 6px;
+    }
+  </style>
 </head>
 <body>
 
@@ -192,6 +239,9 @@
       📹 Sofi está en videollamada en este momento. Espera un momento para intentar de nuevo.
     </div>
 
+        <div style="padding:0 12px 6px; display:flex; justify-content:flex-end; align-items:center; gap:8px; flex-wrap:wrap;">
+      <span id="sofi-limits-status" class="sofi-quota-chip">Mensajes hoy: 0/60 · Fotos 1x hoy: 0/8</span>
+    </div>
     <div id="messages"></div>
     <div id="typing-indicator"></div>
 
@@ -214,6 +264,21 @@
       <div id="send-btn-wrap" style="position:relative; display:inline-flex;" onclick="manejarIntentoEscrituraSalaGeneral(event)">
         <button id="btn-send" class="send-btn" onclick="enviarMensaje()">Enviar</button>
         <div id="send-locked-overlay" class="hidden" title="Solo Sofi puede escribir en la sala general" style="position:absolute; inset:0; cursor:pointer; z-index:2; background:transparent;"></div>
+      </div>
+    </div>
+  </div>
+
+  
+  <!-- MODAL ELEGANTE DE ENVÍO / COMPRESIÓN / REINTENTO DE IMAGEN -->
+  <div id="photo-upload-modal" class="modal hidden" style="z-index: 9999;" onclick="if(event.target===this && !fotoSubidaEnCurso) cerrarModalSubidaFoto()">
+    <div class="sofi-upload-modal-box">
+      <div id="photo-upload-spinner" class="sofi-spinner-wheel"></div>
+      <div id="photo-upload-title" class="sofi-upload-title">Cargando... la imagen se está enviando</div>
+      <div id="photo-upload-sub" class="sofi-upload-sub">Optimizando peso y enviando de forma rápida y segura...</div>
+      <div id="photo-upload-actions" class="hidden" style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:16px;">
+        <button type="button" id="btn-retry-photo" class="btn" style="width:auto; padding:9px 16px; border-radius:10px;" onclick="reintentarEnvioFotoPendiente()">Reintentar</button>
+        <button type="button" id="btn-choose-other-photo" class="btn" style="width:auto; padding:9px 16px; border-radius:10px; background:#0284c7;" onclick="elegirOtraImagenDiferente()">Mandar otra imagen</button>
+        <button type="button" class="btn" style="width:auto; padding:9px 14px; border-radius:10px; background:#374151;" onclick="cerrarModalSubidaFoto()">Cerrar</button>
       </div>
     </div>
   </div>
@@ -1168,6 +1233,7 @@ let unreadPrivateBySender = {};
       if (badge) badge.textContent = `${perfil.nombre} ${perfil.primer_apellido} (${perfil.edad}) • ${loc}`;
       const btnAdmin = document.getElementById("btn-admin");
       if (btnAdmin) btnAdmin.classList.toggle("hidden", perfil.rol !== "admin");
+      if (typeof actualizarIndicadorLimitesUI === "function") actualizarIndicadorLimitesUI();
     }
 
     async function cargarSesion(user) {
@@ -1685,6 +1751,12 @@ let unreadPrivateBySender = {};
           if (typeof typingStopTimeout !== "undefined" && typingStopTimeout) clearTimeout(typingStopTimeout);
           if (typeof emitActivity === "function") emitActivity(null);
 
+          const limCheckPriv = validarLimiteMensajeAntesDeEnviar();
+          if (!limCheckPriv.ok) {
+            alert(limCheckPriv.msg);
+            return;
+          }
+
           const { data, error } = await sb
             .from("mensajes_privados")
             .insert({
@@ -1695,6 +1767,7 @@ let unreadPrivateBySender = {};
             })
             .select("*")
             .single();
+          if (!error && data) registrarEnvioMensajeExitoso();
 
           if (error) {
             alert("Error enviando mensaje privado: " + error.message);
@@ -1716,11 +1789,18 @@ let unreadPrivateBySender = {};
         if (typeof typingStopTimeout !== "undefined" && typingStopTimeout) clearTimeout(typingStopTimeout);
         if (typeof emitActivity === "function") emitActivity(null);
 
+        const limCheckGrp = validarLimiteMensajeAntesDeEnviar();
+        if (!limCheckGrp.ok) {
+          alert(limCheckGrp.msg);
+          return;
+        }
+
         let { data, error } = await sb
           .from("mensajes")
           .insert({ autor_id: currentUser.id, contenido: texto, vista_unica: false })
           .select("*, perfiles(nombre, primer_apellido, pais, ciudad)")
           .single();
+        if (!error && data) registrarEnvioMensajeExitoso();
 
         if (error) {
           const fallbackRes = await sb
@@ -1768,6 +1848,320 @@ let unreadPrivateBySender = {};
       }
     }
 
+
+    // =========================================================================
+    // V6: OPTIMIZACIÓN/COMPRESIÓN DE IMÁGENES, MODAL DE ENVÍO/REINTENTO,
+    // LÍMITES DE MENSAJES/FOTOS 1X Y PROTECCIÓN ANTI-ABUSO
+    // =========================================================================
+    const LIMITES_USO_V6 = {
+      maxMensajesPorMinuto: 12,
+      maxMensajesPorDia: 60,
+      maxFotosPorDia: 8,
+      maxAnchoPx: 1280,
+      maxAltoPx: 1280,
+      calidadJpeg: 0.76
+    };
+
+    let fotoSubidaEnCurso = false;
+    let ultimaFotoPendiente = null; // { file, peerId, hash }
+    let hashesFotosEnviadasSesion = new Set();
+
+    function getUsoDiarioKey() {
+      const hoy = new Date().toISOString().slice(0, 10);
+      return `sofi_uso_diario_v6_${currentUser?.id || "anon"}_${hoy}`;
+    }
+
+    function leerUsoDiario() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(getUsoDiarioKey()) || "{}");
+        return {
+          msgsHoy: Number(raw.msgsHoy) || 0,
+          fotosHoy: Number(raw.fotosHoy) || 0,
+          recentMsgTs: Array.isArray(raw.recentMsgTs) ? raw.recentMsgTs.map(Number).filter(Boolean) : []
+        };
+      } catch (e) {
+        return { msgsHoy: 0, fotosHoy: 0, recentMsgTs: [] };
+      }
+    }
+
+    function guardarUsoDiario(uso) {
+      try {
+        localStorage.setItem(getUsoDiarioKey(), JSON.stringify(uso));
+      } catch (e) {}
+      actualizarIndicadorLimitesUI();
+    }
+
+    function actualizarIndicadorLimitesUI() {
+      const chip = document.getElementById("sofi-limits-status");
+      if (!chip) return;
+      if (!currentUser || currentProfile?.rol === "admin") {
+        chip.classList.add("hidden");
+        return;
+      }
+      chip.classList.remove("hidden");
+      const uso = leerUsoDiario();
+      chip.textContent = `Mensajes hoy: ${uso.msgsHoy}/${LIMITES_USO_V6.maxMensajesPorDia} · Fotos 1x hoy: ${uso.fotosHoy}/${LIMITES_USO_V6.maxFotosPorDia}`;
+    }
+
+    function validarLimiteMensajeAntesDeEnviar() {
+      if (!currentUser || currentProfile?.rol === "admin") return { ok: true };
+      const ahora = Date.now();
+      const uso = leerUsoDiario();
+      const recientes1m = uso.recentMsgTs.filter((ts) => ahora - ts < 60000);
+      if (recientes1m.length >= LIMITES_USO_V6.maxMensajesPorMinuto) {
+        return {
+          ok: false,
+          msg: `Has alcanzado el límite de ${LIMITES_USO_V6.maxMensajesPorMinuto} mensajes por minuto. Espera unos segundos para continuar.`
+        };
+      }
+      if (uso.msgsHoy >= LIMITES_USO_V6.maxMensajesPorDia) {
+        return {
+          ok: false,
+          msg: `Has alcanzado el límite diario de ${LIMITES_USO_V6.maxMensajesPorDia} mensajes por hoy.`
+        };
+      }
+      return { ok: true };
+    }
+
+    function registrarEnvioMensajeExitoso() {
+      if (!currentUser || currentProfile?.rol === "admin") return;
+      const ahora = Date.now();
+      const uso = leerUsoDiario();
+      uso.msgsHoy = (Number(uso.msgsHoy) || 0) + 1;
+      uso.recentMsgTs = [...uso.recentMsgTs.filter((ts) => ahora - ts < 60000), ahora];
+      guardarUsoDiario(uso);
+    }
+
+    function validarLimiteFotoAntesDeEnviar() {
+      if (!currentUser || currentProfile?.rol === "admin") return { ok: true };
+      const uso = leerUsoDiario();
+      if (uso.fotosHoy >= LIMITES_USO_V6.maxFotosPorDia) {
+        return {
+          ok: false,
+          msg: `Has alcanzado el límite de ${LIMITES_USO_V6.maxFotosPorDia} fotos privadas 1x por día.`
+        };
+      }
+      return { ok: true };
+    }
+
+    function registrarEnvioFotoExitoso() {
+      if (!currentUser || currentProfile?.rol === "admin") return;
+      const uso = leerUsoDiario();
+      uso.fotosHoy = (Number(uso.fotosHoy) || 0) + 1;
+      guardarUsoDiario(uso);
+    }
+
+    async function calcularHashArchivo(file) {
+      try {
+        if (window.crypto?.subtle && typeof file.arrayBuffer === "function") {
+          const buf = await file.arrayBuffer();
+          const digest = await crypto.subtle.digest("SHA-256", buf);
+          return Array.from(new Uint8Array(digest))
+            .map((b) => b.toString(16).padStart(2, "0"))
+            .join("");
+        }
+      } catch (e) {}
+      return `${file.name || "img"}_${file.size || 0}_${file.lastModified || 0}`;
+    }
+
+    function comprimirImagenRapida(file, maxW = LIMITES_USO_V6.maxAnchoPx, maxH = LIMITES_USO_V6.maxAltoPx, quality = LIMITES_USO_V6.calidadJpeg) {
+      return new Promise((resolve) => {
+        if (!file || !file.type || !file.type.startsWith("image/")) {
+          resolve(file);
+          return;
+        }
+        const reader = new FileReader();
+        reader.onerror = () => resolve(file);
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onerror = () => resolve(file);
+          img.onload = () => {
+            try {
+              let width = img.naturalWidth || img.width || 800;
+              let height = img.naturalHeight || img.height || 800;
+              const ratio = Math.min(1, maxW / width, maxH / height);
+              width = Math.max(1, Math.round(width * ratio));
+              height = Math.max(1, Math.round(height * ratio));
+
+              const canvas = document.createElement("canvas");
+              canvas.width = width;
+              canvas.height = height;
+              const ctx = canvas.getContext("2d");
+              if (!ctx) {
+                resolve(file);
+                return;
+              }
+              ctx.drawImage(img, 0, 0, width, height);
+              canvas.toBlob(
+                (blob) => {
+                  if (!blob) {
+                    resolve(file);
+                    return;
+                  }
+                  const finalBlob = blob.size < file.size ? blob : file;
+                  const cleanBase = (file.name || "foto").replace(/\.[^/.]+$/, "").replace(/[^a-zA-Z0-9_-]/g, "_");
+                  const outName = `${cleanBase}_opt.jpg`;
+                  const compressedFile = new File([finalBlob], outName, {
+                    type: finalBlob.type || "image/jpeg",
+                    lastModified: Date.now()
+                  });
+                  resolve(compressedFile);
+                },
+                "image/jpeg",
+                quality
+              );
+            } catch (e) {
+              resolve(file);
+            }
+          };
+          img.src = ev.target?.result || "";
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function mostrarModalSubidaFoto({ loading = true, title = "", sub = "", showActions = false }) {
+      const modal = document.getElementById("photo-upload-modal");
+      const spinner = document.getElementById("photo-upload-spinner");
+      const titleEl = document.getElementById("photo-upload-title");
+      const subEl = document.getElementById("photo-upload-sub");
+      const actionsEl = document.getElementById("photo-upload-actions");
+      if (!modal) return;
+
+      fotoSubidaEnCurso = Boolean(loading);
+      if (spinner) spinner.classList.toggle("hidden", !loading);
+      if (titleEl && title) titleEl.textContent = title;
+      if (subEl && sub) subEl.textContent = sub;
+      if (actionsEl) {
+        actionsEl.classList.toggle("hidden", !showActions);
+        actionsEl.style.display = showActions ? "flex" : "none";
+      }
+      modal.classList.remove("hidden");
+      modal.style.display = "flex";
+    }
+
+    function cerrarModalSubidaFoto() {
+      const modal = document.getElementById("photo-upload-modal");
+      fotoSubidaEnCurso = false;
+      if (modal) {
+        modal.classList.add("hidden");
+        modal.style.display = "";
+      }
+    }
+
+    function elegirOtraImagenDiferente() {
+      cerrarModalSubidaFoto();
+      const inputEl = document.getElementById("foto-input");
+      if (inputEl) {
+        inputEl.value = "";
+        inputEl.click();
+      }
+    }
+
+    async function reintentarEnvioFotoPendiente() {
+      if (!ultimaFotoPendiente?.file) {
+        elegirOtraImagenDiferente();
+        return;
+      }
+      await ejecutarEnvioFotoOptimizado(ultimaFotoPendiente.file, ultimaFotoPendiente.peerId, ultimaFotoPendiente.hash, true);
+    }
+
+    async function ejecutarEnvioFotoOptimizado(file, peerId, fileHash = "", esReintento = false) {
+      if (!file || !currentUser || !peerId) return;
+
+      const checkLim = validarLimiteFotoAntesDeEnviar();
+      if (!checkLim.ok) {
+        cerrarModalSubidaFoto();
+        alert(checkLim.msg);
+        return;
+      }
+
+      const hashActual = fileHash || (await calcularHashArchivo(file));
+      if (!esReintento && hashesFotosEnviadasSesion.has(hashActual)) {
+        ultimaFotoPendiente = { file, peerId, hash: hashActual };
+        mostrarModalSubidaFoto({
+          loading: false,
+          title: "Esta imagen ya fue enviada",
+          sub: "Por favor selecciona y manda otra imagen diferente para continuar.",
+          showActions: true
+        });
+        return;
+      }
+
+      ultimaFotoPendiente = { file, peerId, hash: hashActual };
+      mostrarModalSubidaFoto({
+        loading: true,
+        title: "Cargando... la imagen se está enviando",
+        sub: "Reduciendo peso y enviando rápido...",
+        showActions: false
+      });
+
+      if (typeof notifyPhotoUploading === "function") notifyPhotoUploading(true, peerId);
+
+      let uploadedPath = "";
+      try {
+        const archivoOptimizado = await comprimirImagenRapida(file);
+        const rawExt = (archivoOptimizado.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
+        const ext = rawExt || "jpg";
+        const filePath = `privados/${currentUser.id}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
+        uploadedPath = filePath;
+
+        const { error: upErr } = await sb.storage
+          .from("vista-unica")
+          .upload(filePath, archivoOptimizado, {
+            contentType: archivoOptimizado.type || "image/jpeg",
+            upsert: false
+          });
+
+        if (upErr) {
+          throw new Error(upErr.message || "Error al subir la imagen");
+        }
+
+        const { data, error: insErr } = await sb
+          .from("mensajes_privados")
+          .insert({
+            remitente_id: currentUser.id,
+            destinatario_id: peerId,
+            contenido: null,
+            foto_path: filePath,
+            vista_unica: true
+          })
+          .select("*")
+          .single();
+
+        if (insErr) {
+          await sb.storage.from("vista-unica").remove([filePath]).catch(() => {});
+          throw new Error(insErr.message || "Error al registrar la foto privada");
+        }
+
+        hashesFotosEnviadasSesion.add(hashActual);
+        registrarEnvioFotoExitoso();
+        ultimaFotoPendiente = null;
+        cerrarModalSubidaFoto();
+
+        if (data) {
+          if (chatMode === "private" && coincideConversacionPrivada(data)) {
+            renderMensajePrivado(data);
+          }
+          if (typeof broadcastNewMessage === "function") {
+            await broadcastNewMessage(data, true).catch(() => {});
+          }
+        }
+      } catch (err) {
+        if (uploadedPath) {
+          await sb.storage.from("vista-unica").remove([uploadedPath]).catch(() => {});
+        }
+        mostrarModalSubidaFoto({
+          loading: false,
+          title: "No se pudo enviar la imagen",
+          sub: "Hubo un problema de conexión o envío. Puedes reintentarlo o elegir otra imagen.",
+          showActions: true
+        });
+      } finally {
+        if (typeof notifyPhotoUploading === "function") notifyPhotoUploading(false, peerId);
+      }
+    }
+
     async function enviarFotoUnica(event) {
       const inputEl = event?.target || document.getElementById("foto-input");
       const file = inputEl?.files?.[0];
@@ -1791,58 +2185,25 @@ let unreadPrivateBySender = {};
         return;
       }
 
-      if (typeof notifyPhotoUploading === "function") notifyPhotoUploading(true, peerId);
-      try {
-        const rawExt = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
-        const ext = rawExt || "jpg";
-        const filePath = `privados/${currentUser.id}/${Date.now()}.${ext}`;
-
-        const { error: upErr } = await sb.storage
-          .from("vista-unica")
-          .upload(filePath, file, {
-            contentType: file.type || "image/jpeg",
-            upsert: false
-          });
-
-        if (upErr) {
-          console.error("Error upload foto privada:", upErr);
-          alert("Error subiendo foto privada: " + upErr.message);
-          return;
-        }
-
-        const { data, error: insErr } = await sb
-          .from("mensajes_privados")
-          .insert({
-            remitente_id: currentUser.id,
-            destinatario_id: peerId,
-            contenido: null,
-            foto_path: filePath,
-            vista_unica: true
-          })
-          .select("*")
-          .single();
-
-        if (insErr) {
-          console.error("Error insert mensajes_privados:", insErr);
-          await sb.storage.from("vista-unica").remove([filePath]).catch(() => {});
-          alert("Error guardando foto privada: " + insErr.message);
-          return;
-        }
-
-        if (data) {
-          if (chatMode === "private" && coincideConversacionPrivada(data)) {
-            renderMensajePrivado(data);
-          }
-          if (typeof broadcastNewMessage === "function") {
-            await broadcastNewMessage(data, true).catch(() => {});
-          }
-        }
-      } catch (err) {
-        console.error("Excepción enviando foto privada:", err);
-        alert("Ocurrió un error al enviar la foto privada: " + (err?.message || err));
-      } finally {
-        if (typeof notifyPhotoUploading === "function") notifyPhotoUploading(false, peerId);
+      const checkLim = validarLimiteFotoAntesDeEnviar();
+      if (!checkLim.ok) {
+        alert(checkLim.msg);
+        return;
       }
+
+      const fileHash = await calcularHashArchivo(file);
+      if (hashesFotosEnviadasSesion.has(fileHash)) {
+        ultimaFotoPendiente = { file, peerId, hash: fileHash };
+        mostrarModalSubidaFoto({
+          loading: false,
+          title: "Esta imagen ya fue enviada",
+          sub: "Por favor selecciona y manda otra imagen diferente.",
+          showActions: true
+        });
+        return;
+      }
+
+      await ejecutarEnvioFotoOptimizado(file, peerId, fileHash, false);
     }
 
     async function abrirFotoPrivadaUnica(ev, msgId, remitenteId, fotoPath) {
