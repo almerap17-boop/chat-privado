@@ -1142,40 +1142,89 @@ let unreadPrivateBySender = {};
       }
     });
 
+    const fastCacheGet = (k) => {
+      try {
+        const raw = sessionStorage.getItem(k);
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) { return null; }
+    };
+    const fastCacheSet = (k, v) => {
+      try { sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) {}
+    };
+
+    function aplicarPerfilEnUI(perfil) {
+      currentProfile = perfil;
+      document.getElementById("auth-screen")?.classList.add("hidden");
+      document.getElementById("app-screen")?.classList.remove("hidden");
+      const loc = perfil.ciudad ? `${perfil.ciudad}, ${perfil.pais}` : perfil.pais;
+      const badge = document.getElementById("user-badge");
+      if (badge) badge.textContent = `${perfil.nombre} ${perfil.primer_apellido} (${perfil.edad}) • ${loc}`;
+      const btnAdmin = document.getElementById("btn-admin");
+      if (btnAdmin) btnAdmin.classList.toggle("hidden", perfil.rol !== "admin");
+    }
+
     async function cargarSesion(user) {
       if (isLoadingSession) return;
       isLoadingSession = true;
       try {
         currentUser = user;
+        const perfilCacheKey = `sofi_perfil_fast_${user.id}`;
+        const cachedPerfil = fastCacheGet(perfilCacheKey);
+
+        if (cachedPerfil && !cachedPerfil.bloqueado) {
+          aplicarPerfilEnUI(cachedPerfil);
+          const { savedMode, savedPeer } = leerPantallaGuardada(user.id);
+          chatMode = savedMode;
+          selectedPrivatePeerId = savedPeer || "";
+          actualizarModoUI();
+          if (chatMode !== "private" && currentProfile?.rol !== "admin") {
+            abrirAvisoSalaGeneral();
+          }
+          const cachedMsgs = chatMode === "private"
+            ? fastCacheGet(`sofi_priv_msgs_${user.id}_${selectedPrivatePeerId || "sofi"}`)
+            : fastCacheGet("sofi_group_msgs_fast");
+          if (Array.isArray(cachedMsgs) && cachedMsgs.length) {
+            const cont = document.getElementById("messages");
+            if (cont) {
+              cont.innerHTML = "";
+              const frag = document.createDocumentFragment();
+              cachedMsgs.forEach((m) => {
+                const tempDiv = document.createElement("div");
+                if (chatMode === "private") {
+                  renderMensajePrivado(m);
+                } else {
+                  renderMensaje(m);
+                }
+                if (tempDiv.childNodes.length) frag.appendChild(tempDiv);
+              });
+              cont.scrollTop = cont.scrollHeight;
+            }
+          }
+        }
+
         const { data: perfil, error } = await sb.from("perfiles").select("*").eq("id", user.id).single();
         if (error || !perfil) return;
 
         if (perfil.bloqueado) {
+          sessionStorage.removeItem(perfilCacheKey);
           alert("Tu cuenta ha sido suspendida por el administrador.");
           await sb.auth.signOut();
           return;
         }
 
-        currentProfile = perfil;
-        document.getElementById("auth-screen").classList.add("hidden");
-        document.getElementById("app-screen").classList.remove("hidden");
-
-        const loc = perfil.ciudad ? `${perfil.ciudad}, ${perfil.pais}` : perfil.pais;
-        document.getElementById("user-badge").textContent = `${perfil.nombre} ${perfil.primer_apellido} (${perfil.edad}) • ${loc}`;
-
-        if (perfil.rol === "admin") {
-          document.getElementById("btn-admin").classList.remove("hidden");
-        } else {
-          document.getElementById("btn-admin").classList.add("hidden");
-        }
+        fastCacheSet(perfilCacheKey, perfil);
+        aplicarPerfilEnUI(perfil);
 
         const { savedMode, savedPeer } = leerPantallaGuardada(user.id);
         chatMode = savedMode;
         selectedPrivatePeerId = savedPeer || "";
 
-        await cargarSofiYContactos();
-        await cargarConfig();
-        await Promise.all([sincronizarOrdenesPases(), sincronizarHistorialLlamadas()]);
+        await Promise.all([
+          cargarSofiYContactos(),
+          cargarConfig(),
+          sincronizarOrdenesPases(),
+          sincronizarHistorialLlamadas()
+        ]);
         actualizarModoUI();
 
         if (chatMode !== "private" && currentProfile?.rol !== "admin") {
@@ -1368,13 +1417,19 @@ let unreadPrivateBySender = {};
 
     async function cargarMensajesPrivados() {
       const cont = document.getElementById("messages");
-      cont.innerHTML = "";
       if (!currentUser) return;
 
       const peerId = obtenerDestinatarioPrivadoId();
       if (!peerId) {
         cont.innerHTML = '<div style="text-align:center;color:#8696a0;padding:24px;font-size:0.88rem;">Selecciona un miembro para abrir el chat privado.</div>';
         return;
+      }
+
+      const cacheKey = `sofi_priv_msgs_${currentUser.id}_${peerId}`;
+      const cachedPriv = fastCacheGet(cacheKey);
+      if (Array.isArray(cachedPriv) && cachedPriv.length && !cont.children.length) {
+        cachedPriv.forEach((m) => renderMensajePrivado(m));
+        cont.scrollTop = cont.scrollHeight;
       }
 
       const { data, error } = await sb
@@ -1389,6 +1444,8 @@ let unreadPrivateBySender = {};
         return;
       }
 
+      fastCacheSet(cacheKey, data || []);
+      cont.innerHTML = "";
       (data || []).forEach(renderMensajePrivado);
       cont.scrollTop = cont.scrollHeight;
     }
@@ -1508,7 +1565,11 @@ let unreadPrivateBySender = {};
     async function cargarMensajes() {
       const cont = document.getElementById("messages");
       if (!cont || !currentUser) return;
-      cont.innerHTML = "";
+      const cached = fastCacheGet("sofi_group_msgs_fast");
+      if (Array.isArray(cached) && cached.length && !cont.children.length) {
+        cached.forEach((m) => renderMensaje(m));
+        cont.scrollTop = cont.scrollHeight;
+      }
 
       let filas = [];
       const resJoin = await sb
@@ -1545,6 +1606,8 @@ let unreadPrivateBySender = {};
         } catch (e) {}
       }
 
+      fastCacheSet("sofi_group_msgs_fast", filas);
+      cont.innerHTML = "";
       filas.forEach((m) => {
         if (!m.perfiles && m.autor_id && perfilesPorId[String(m.autor_id)]) {
           m.perfiles = perfilesPorId[String(m.autor_id)];
