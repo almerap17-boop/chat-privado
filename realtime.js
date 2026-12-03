@@ -376,7 +376,17 @@ function reprocesarInvitacionPendiente() {
 }
 
 async function suscribirTiempoReal() {
-  await desconectarTiempoReal();
+  if (rtChannel && typeof sb !== "undefined") {
+    const oldCh = rtChannel;
+    rtChannel = null;
+    oldCh.untrack().catch(() => {});
+    sb.removeChannel(oldCh).catch(() => {});
+  }
+  if (typingStopTimeout) { clearTimeout(typingStopTimeout); typingStopTimeout = null; }
+  if (activityCleanupInterval) { clearInterval(activityCleanupInterval); activityCleanupInterval = null; }
+  remoteTypingMap.clear();
+  isPhotoUploading = false;
+  setTypingIndicatorHtml("");
   if (!currentUser || typeof sb === "undefined") return;
 
   if (typeof setConnectionStatusPill === "function") {
