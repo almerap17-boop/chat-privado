@@ -133,8 +133,6 @@
     </div>
   </div>
 
-
-
   <!-- MODAL INFORMATIVO SALA GENERAL (SOLO SOFI ESCRIBE) -->
   <div id="general-room-notice-modal" class="modal hidden" style="z-index: 9998;" onclick="if(event.target===this) cerrarAvisoSalaGeneral()">
     <div class="modal-box" style="max-width:390px; width:92%; text-align:center; border:1px solid rgba(52,211,153,0.45); background:linear-gradient(180deg, #162229 0%, #101a20 100%); box-shadow:0 24px 60px rgba(0,0,0,0.65); border-radius:16px; padding:22px 20px;">
@@ -152,6 +150,9 @@
     </div>
   </div>
 
+  <!-- NOTIFICACIONES FLOTANTES EN TIEMPO REAL -->
+  <div id="live-toast-stack" class="live-toast-stack" aria-live="polite"></div>
+
   <!-- PANTALLA PRINCIPAL DEL CHAT -->
   <div id="app-screen" class="hidden">
     <header>
@@ -162,11 +163,18 @@
           <path d="M27.5 19.5c-2.6 0-4.2 1.3-4.2 2.9 0 3.3 5.2 2.4 5.2 4.8 0 .9-.9 1.5-2.3 1.5-1.3 0-2.4-.5-3.2-1.1l-1.1 1.7c1 .8 2.5 1.3 4.3 1.3 2.8 0 4.5-1.4 4.5-3.3 0-3.4-5.2-2.4-5.2-4.8 0-.7.7-1.2 1.9-1.2 1.1 0 2 .3 2.8.8l1-1.7c-.9-.6-2-1-3.5-1Z" fill="#34d399" />
         </svg>
         <div class="header-info">
-          <h2>EL CHAT DE SOFI</h2>
+          <div class="title-status-row">
+            <h2>EL CHAT DE SOFI</h2>
+            <span id="live-connection-pill" class="conn-pill conn-offline" title="Estado de conexión en tiempo real">
+              <span class="conn-dot"></span>
+              <span id="live-connection-label">Desconectado</span>
+            </span>
+          </div>
           <span id="user-badge">Cargando...</span>
         </div>
       </div>
       <div class="header-actions">
+        <button id="btn-sound-toggle" class="icon-btn sound-on" onclick="toggleNotificationSound()" title="Activar o silenciar sonido de notificaciones">🔔</button>
         <button id="btn-video" class="icon-btn hidden" onclick="iniciarVideo10s()">📹 Video 10s</button>
         <button id="btn-paid-call" class="icon-btn hidden" onclick="iniciarLlamadaPaseConfirmado()">📹 Llamar pase</button>
         <button id="btn-sofi-pagos" class="icon-btn hidden" onclick="abrirGestorPagosSofi()">💵 Pagos</button>
@@ -181,11 +189,21 @@
     <div class="chat-mode-bar">
       <div class="mode-switch-group">
         <button id="pill-group" class="mode-pill active" onclick="cambiarModoChat('group')">💬 Sala general</button>
-        <button id="pill-private" class="mode-pill" onclick="cambiarModoChat('private')">🔒 Privado con Sofi</button>
+        <button id="pill-private" class="mode-pill" onclick="cambiarModoChat('private')">
+          <span>🔒 Privado con Sofi</span>
+          <span id="private-unread-badge" class="unread-badge hidden">0</span>
+        </button>
       </div>
-      <select id="private-peer-select" class="private-target-select hidden" onchange="seleccionarUsuarioPrivado(this.value)">
-        <option value="">Selecciona un miembro...</option>
-      </select>
+
+      <div class="private-controls-right">
+        <span id="peer-presence-chip" class="peer-presence-chip hidden">
+          <span class="conn-dot"></span>
+          <span id="peer-presence-label">Desconectado</span>
+        </span>
+        <select id="private-peer-select" class="private-target-select hidden" onchange="seleccionarUsuarioPrivado(this.value)">
+          <option value="">Selecciona un miembro...</option>
+        </select>
+      </div>
     </div>
 
     <div id="sofi-busy-banner" class="sofi-busy-banner hidden">
@@ -193,7 +211,10 @@
     </div>
 
     <div id="messages"></div>
-    <div id="typing-indicator"></div>
+
+    <div id="typing-indicator">
+      <span id="typing-indicator-content"></span>
+    </div>
 
     <div class="chat-bar">
       <label id="btn-foto-1x" class="photo-label hidden" title="Enviar foto privada de vista única" onpointerdown="capturarDestinoFoto()" onclick="capturarDestinoFoto()">
@@ -366,6 +387,9 @@
     let activePrivatePeerId = "";
     let rejectedRoomId = "";
 
+    let unreadPrivateBySender = {};
+    let soundEnabled = true;
+
     const PASS_ORDERS_KEY = "sofi_pass_orders_v1";
     let ordenesCache = [];
     let supabaseOrdersEnabled = true;
@@ -378,6 +402,115 @@
         return `${String(min).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
       }
       return `${rem}s`;
+    }
+
+    function playNotificationChime() {
+      if (!soundEnabled) return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(740, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(1046, ctx.currentTime + 0.14);
+        gain.gain.setValueAtTime(0.06, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.23);
+      } catch (e) {}
+    }
+
+    function toggleNotificationSound() {
+      soundEnabled = !soundEnabled;
+      const btn = document.getElementById("btn-sound-toggle");
+      if (btn) {
+        btn.textContent = soundEnabled ? "🔔" : "🔕";
+        btn.classList.toggle("sound-off", !soundEnabled);
+      }
+    }
+
+    function actualizarTituloPestana() {
+      const totalNoLeidos = Object.values(unreadPrivateBySender).reduce((acc, n) => acc + (Number(n) || 0), 0);
+      document.title = totalNoLeidos > 0 ? `(${totalNoLeidos}) EL CHAT DE SOFI` : "EL CHAT DE SOFI";
+    }
+
+    function actualizarBadgesNoLeidos() {
+      const badge = document.getElementById("private-unread-badge");
+      const totalNoLeidos = Object.values(unreadPrivateBySender).reduce((acc, n) => acc + (Number(n) || 0), 0);
+      if (badge) {
+        if (totalNoLeidos > 0) {
+          badge.textContent = totalNoLeidos > 99 ? "99+" : String(totalNoLeidos);
+          badge.classList.remove("hidden");
+        } else {
+          badge.classList.add("hidden");
+        }
+      }
+      actualizarTituloPestana();
+      if (currentProfile?.rol === "admin") {
+        refrescarOpcionesSelectorMiembros();
+      }
+    }
+
+    function limpiarNoLeidosDePeer(peerId) {
+      if (!peerId) return;
+      delete unreadPrivateBySender[String(peerId)];
+      actualizarBadgesNoLeidos();
+    }
+
+    function mostrarNotificacionFlotante({ senderId, senderName, previewText, isPrivate = true }) {
+      const stack = document.getElementById("live-toast-stack");
+      if (!stack) return;
+
+      const toast = document.createElement("div");
+      toast.className = "live-toast" + (isPrivate ? " is-private" : " is-group");
+      toast.innerHTML = `
+        <div class="live-toast-pulse"></div>
+        <div class="live-toast-body">
+          <div class="live-toast-title">${isPrivate ? "🔒 Nuevo mensaje privado" : "💬 Nuevo aviso"} · ${escapeHtml(senderName || "Miembro")}</div>
+          <div class="live-toast-msg">${escapeHtml(previewText || "Te envió un mensaje")}</div>
+        </div>
+        <button type="button" class="live-toast-close" aria-label="Cerrar notificación">✕</button>
+      `;
+
+      const closeBtn = toast.querySelector(".live-toast-close");
+      const removeToast = () => {
+        toast.classList.add("leaving");
+        setTimeout(() => toast.remove(), 220);
+      };
+
+      closeBtn?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        removeToast();
+      });
+
+      toast.addEventListener("click", async () => {
+        removeToast();
+        if (isPrivate) {
+          if (chatMode !== "private") {
+            await cambiarModoChat("private");
+          }
+          if (currentProfile?.rol === "admin" && senderId) {
+            const sel = document.getElementById("private-peer-select");
+            if (sel) sel.value = String(senderId);
+            await seleccionarUsuarioPrivado(String(senderId));
+          }
+        } else if (chatMode !== "group") {
+          await cambiarModoChat("group");
+        }
+      });
+
+      stack.prepend(toast);
+      const allToasts = stack.querySelectorAll(".live-toast");
+      if (allToasts.length > 4) {
+        allToasts[allToasts.length - 1].remove();
+      }
+
+      playNotificationChime();
+      setTimeout(removeToast, 5500);
     }
 
     function leerOrdenesLocal() {
@@ -533,7 +666,7 @@
       const box = document.getElementById("user-tx-history");
       if (!box || !currentUser?.id) return;
       await sincronizarOrdenesPases();
-        await sincronizarHistorialLlamadas();
+      await sincronizarHistorialLlamadas();
       const mias = leerOrdenesPases().filter((o) => String(o.user_id) === String(currentUser.id));
       if (!mias.length) {
         box.innerHTML = '<div style="color:#94a3b8;padding:6px;">Aún no tienes transacciones registradas con Sofi.</div>';
@@ -962,6 +1095,9 @@
         currentUser = null;
         currentProfile = null;
         ordenesCache = [];
+        unreadPrivateBySender = {};
+        actualizarBadgesNoLeidos();
+        setConnectionStatusPill(false, "Desconectado");
         document.getElementById("auth-screen").classList.remove("hidden");
         document.getElementById("app-screen").classList.add("hidden");
       }
@@ -1008,6 +1144,7 @@
         }
 
         if (chatMode === "private") {
+          limpiarNoLeidosDePeer(obtenerDestinatarioPrivadoId());
           await cargarMensajesPrivados();
         } else {
           await cargarMensajes();
@@ -1026,6 +1163,67 @@
       }
     }
 
+    function refrescarOpcionesSelectorMiembros() {
+      const select = document.getElementById("private-peer-select");
+      if (!select || currentProfile?.rol !== "admin") return;
+      const lista = Object.values(perfilesPorId || {});
+      const currentVal = select.value || selectedPrivatePeerId || "";
+      select.innerHTML = '<option value="">Selecciona un miembro...</option>';
+
+      lista.forEach((m) => {
+        const idStr = String(m.id);
+        const online = typeof isUserOnline === "function" ? isUserOnline(idStr) : false;
+        const unread = Number(unreadPrivateBySender[idStr] || 0);
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        const dot = online ? "🟢" : "🔴";
+        const badgeText = unread > 0 ? ` (${unread} nuevo${unread > 1 ? "s" : ""})` : "";
+        const statusText = online ? "Conectado" : "Desconectado";
+        opt.textContent = `${dot} ${m.nombre} ${m.primer_apellido} · ${statusText}${badgeText}`;
+        select.appendChild(opt);
+      });
+
+      if (currentVal) {
+        select.value = currentVal;
+      }
+      actualizarChipPresenciaPeer();
+    }
+
+    function actualizarChipPresenciaPeer() {
+      const chip = document.getElementById("peer-presence-chip");
+      const label = document.getElementById("peer-presence-label");
+      if (!chip || !label) return;
+
+      const esPrivado = chatMode === "private";
+      if (!esPrivado || !currentUser) {
+        chip.classList.add("hidden");
+        return;
+      }
+
+      let targetId = "";
+      let targetName = "";
+
+      if (currentProfile?.rol === "admin") {
+        targetId = obtenerDestinatarioPrivadoId();
+        const prof = perfilesPorId[String(targetId)];
+        targetName = prof ? `${prof.nombre} ${prof.primer_apellido}`.trim() : "Miembro";
+      } else {
+        targetId = sofiAdminProfile?.id || "";
+        targetName = "Sofi";
+      }
+
+      if (!targetId) {
+        chip.classList.add("hidden");
+        return;
+      }
+
+      const online = typeof isUserOnline === "function" ? isUserOnline(targetId) : false;
+      chip.classList.remove("hidden");
+      chip.classList.toggle("is-online", online);
+      chip.classList.toggle("is-offline", !online);
+      label.textContent = online ? `${targetName} conectado` : `${targetName} desconectado`;
+    }
+
     async function cargarSofiYContactos() {
       const { data: admins } = await sb
         .from("perfiles")
@@ -1033,6 +1231,9 @@
         .eq("rol", "admin")
         .limit(1);
       sofiAdminProfile = admins?.[0] || null;
+      if (sofiAdminProfile?.id) {
+        perfilesPorId[String(sofiAdminProfile.id)] = sofiAdminProfile;
+      }
 
       const select = document.getElementById("private-peer-select");
       if (currentProfile?.rol === "admin") {
@@ -1042,17 +1243,10 @@
           .neq("id", currentUser.id)
           .order("nombre", { ascending: true });
 
-        select.innerHTML = '<option value="">Selecciona un miembro...</option>';
         const lista = miembros || [];
         perfilesPorId = {};
         lista.forEach((m) => {
           perfilesPorId[String(m.id)] = m;
-        });
-        lista.forEach((m) => {
-          const opt = document.createElement("option");
-          opt.value = m.id;
-          opt.textContent = `${m.nombre} ${m.primer_apellido}`;
-          select.appendChild(opt);
         });
 
         const existeGuardado = selectedPrivatePeerId && lista.some((m) => m.id === selectedPrivatePeerId);
@@ -1060,13 +1254,16 @@
           selectedPrivatePeerId = lista[0].id;
           guardarPantallaActual(currentUser.id);
         }
-        if (selectedPrivatePeerId) {
+
+        refrescarOpcionesSelectorMiembros();
+        if (selectedPrivatePeerId && select) {
           select.value = selectedPrivatePeerId;
         }
       } else {
-        select.classList.add("hidden");
+        select?.classList.add("hidden");
         selectedPrivatePeerId = sofiAdminProfile?.id || "";
       }
+      actualizarChipPresenciaPeer();
     }
 
     function obtenerDestinatarioPrivadoId() {
@@ -1093,12 +1290,16 @@
       }
 
       if (currentProfile?.rol === "admin") {
-        pillPrivate.textContent = "🔒 Chats privados 1 a 1";
+        const labelSpan = pillPrivate.querySelector("span:first-child");
+        if (labelSpan) labelSpan.textContent = "🔒 Chats privados 1 a 1";
         peerSelect.classList.toggle("hidden", !esPrivado);
       } else {
-        pillPrivate.textContent = "🔒 Privado con Sofi";
+        const labelSpan = pillPrivate.querySelector("span:first-child");
+        if (labelSpan) labelSpan.textContent = "🔒 Privado con Sofi";
         peerSelect.classList.add("hidden");
       }
+
+      actualizarChipPresenciaPeer();
 
       const esAdmin = currentProfile?.rol === "admin";
       const puedeEscribirEnModoActual = esPrivado || esAdmin;
@@ -1153,6 +1354,7 @@
           if (currentProfile?.rol !== "admin" && !obtenerDestinatarioPrivadoId()) {
             await cargarSofiYContactos();
           }
+          limpiarNoLeidosDePeer(obtenerDestinatarioPrivadoId());
           await cargarMensajesPrivados();
         } else {
           await cargarMensajes();
@@ -1166,6 +1368,8 @@
       if (typeof emitActivity === "function") emitActivity(null);
       selectedPrivatePeerId = peerId || "";
       guardarPantallaActual();
+      limpiarNoLeidosDePeer(selectedPrivatePeerId);
+      actualizarChipPresenciaPeer();
       await Promise.all([sincronizarOrdenesPases(), sincronizarHistorialLlamadas()]);
       actualizarUIEmision();
       if (typeof renderActivityIndicator === "function") {
@@ -1222,7 +1426,9 @@
       div.id = "pmsg-" + m.id;
       div.className = "msg " + (esMio ? "out" : "in");
 
-      const autor = esMio ? "Tú" : (currentProfile?.rol === "admin" ? "Miembro" : "Sofi");
+      const profRem = perfilesPorId[String(m.remitente_id)];
+      const nombreRem = profRem ? `${profRem.nombre || ""} ${profRem.primer_apellido || ""}`.trim() : "Miembro";
+      const autor = esMio ? "Tú" : (currentProfile?.rol === "admin" ? nombreRem : "Sofi");
       const hora = new Date(m.creado_en || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
       let cuerpo = "";
@@ -1612,6 +1818,11 @@
           }
         }
 
+        const online = typeof isUserOnline === "function" ? isUserOnline(u.id) : false;
+        const statusBadge = u.rol === "admin"
+          ? "<span>Dueño</span>"
+          : `<span class="admin-live-tag ${online ? "is-online" : "is-offline"}">${online ? "🟢 Conectado" : "🔴 Desconectado"}</span>`;
+
         const row = document.createElement("div");
         row.className = "user-row";
         const esAdmin = u.rol === "admin";
@@ -1624,12 +1835,15 @@
               ${u.bloqueado ? '<span class="badge-blocked">BLOQUEADO</span>' : ""}
             </div>
           </div>
-          ${esAdmin ? "<span>Dueño</span>" : `
-            <button class="icon-btn" style="background:${u.bloqueado ? '#00a884' : '#ef4444'}"
-              onclick="toggleBloqueo('${u.id}', ${!u.bloqueado})">
-              ${u.bloqueado ? "Desbloquear" : "Bloquear"}
-            </button>
-          `}
+          <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+            ${statusBadge}
+            ${esAdmin ? "" : `
+              <button class="icon-btn" style="background:${u.bloqueado ? '#00a884' : '#ef4444'}"
+                onclick="toggleBloqueo('${u.id}', ${!u.bloqueado})">
+                ${u.bloqueado ? "Desbloquear" : "Bloquear"}
+              </button>
+            `}
+          </div>
         `;
         list.appendChild(row);
       }
@@ -1696,7 +1910,6 @@
         if (!error && Array.isArray(data)) {
           const dbIds = new Set(data.map((d) => String(d.id)));
           const mapa = new Map();
-          // Conserva solo registros locales aún no subidos a BD (por ejemplo en curso del usuario)
           localList.forEach((item) => {
             if (item?.id && !dbIds.has(String(item.id)) && item.estado === "aceptada") {
               mapa.set(String(item.id), item);
@@ -2405,7 +2618,6 @@
       await sb.auth.signOut();
     }
 
-
     let ultimoAvisoSalaGeneralMs = 0;
     function abrirAvisoSalaGeneral(forzar = false) {
       const ahora = Date.now();
@@ -2442,7 +2654,6 @@
         abrirAvisoSalaGeneral(true);
       }
     }
-
 
     function escapeHtml(str) {
       return String(str).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
