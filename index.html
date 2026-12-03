@@ -488,7 +488,9 @@ let unreadPrivateBySender = {};
       const currentVal = select.value || selectedPrivatePeerId || "";
       select.innerHTML = '<option value="">Selecciona un miembro...</option>';
 
-      lista.forEach((m) => {
+      lista
+        .filter((m) => String(m.id) !== String(currentUser?.id || "") && m.rol !== "admin")
+        .forEach((m) => {
         const idStr = String(m.id);
         const online = typeof isUserOnline === "function" ? isUserOnline(idStr) : false;
         const unread = Number(unreadPrivateBySender[idStr] || 0);
@@ -532,8 +534,10 @@ let unreadPrivateBySender = {};
         targetName = "Sofi";
       }
 
-      if (!targetId) {
+      if (!targetId || String(targetId) === String(currentUser.id)) {
         chip.classList.add("hidden");
+        chip.classList.remove("is-online", "is-offline");
+        if (label) label.textContent = "";
         return;
       }
 
@@ -1269,25 +1273,29 @@ let unreadPrivateBySender = {};
       if (currentProfile?.rol === "admin") {
         const { data: miembros } = await sb
           .from("perfiles")
-          .select("id, nombre, primer_apellido, pais, ciudad")
+          .select("id, nombre, primer_apellido, pais, ciudad, rol")
           .neq("id", currentUser.id)
           .order("nombre", { ascending: true });
 
-        const lista = miembros || [];
+        const lista = (miembros || []).filter(
+          (m) => String(m.id) !== String(currentUser.id) && m.rol !== "admin"
+        );
         perfilesPorId = {};
         lista.forEach((m) => {
           perfilesPorId[String(m.id)] = m;
         });
 
-        const existeGuardado = selectedPrivatePeerId && lista.some((m) => m.id === selectedPrivatePeerId);
-        if (!existeGuardado && lista.length) {
-          selectedPrivatePeerId = lista[0].id;
+        const existeGuardado = selectedPrivatePeerId && lista.some((m) => String(m.id) === String(selectedPrivatePeerId));
+        if (!existeGuardado) {
+          selectedPrivatePeerId = lista.length ? lista[0].id : "";
           guardarPantallaActual(currentUser.id);
         }
 
         refrescarOpcionesSelectorMiembros();
         if (selectedPrivatePeerId && select) {
           select.value = selectedPrivatePeerId;
+        } else if (select) {
+          select.value = "";
         }
       } else {
         select?.classList.add("hidden");
