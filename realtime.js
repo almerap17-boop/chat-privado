@@ -355,19 +355,6 @@ async function desconectarTiempoReal() {
 
   if (rtChannel && typeof sb !== "undefined") {
     try {
-      const nombreActual = `${currentProfile?.nombre || ""} ${currentProfile?.primer_apellido || ""}`.trim() || "Miembro";
-      await rtChannel.send({
-        type: "broadcast",
-        event: "presence_event",
-        payload: {
-          user_id: String(currentUser?.id || ""),
-          user_name: nombreActual,
-          status: "offline",
-          ts: Date.now()
-        }
-      });
-    } catch (e) {}
-    try {
       await rtChannel.untrack();
     } catch (e) {}
     try {
@@ -422,13 +409,24 @@ async function suscribirTiempoReal() {
       const uidStr = key ? String(key) : "";
       const yaEstabaOnline = Boolean(uidStr && onlineUsersSet.has(uidStr));
       syncPresenceFromChannel(ch);
+
+      const notifiedKey = `sofi_notified_online_${uidStr}`;
+      let yaNotificadoEnSesion = false;
+      try {
+        yaNotificadoEnSesion = Boolean(uidStr && sessionStorage.getItem(notifiedKey));
+      } catch (e) {}
+
       if (
         typeof currentProfile !== "undefined" &&
         currentProfile?.rol === "admin" &&
         uidStr &&
         uidStr !== String(currentUser.id) &&
-        !yaEstabaOnline
+        !yaEstabaOnline &&
+        !yaNotificadoEnSesion
       ) {
+        try {
+          sessionStorage.setItem(notifiedKey, "1");
+        } catch (e) {}
         const p = Array.isArray(newPresences) ? newPresences[0] : null;
         const prof = typeof perfilesPorId !== "undefined" ? perfilesPorId?.[uidStr] : null;
         const nombreCompletoPerfil = prof
@@ -442,67 +440,18 @@ async function suscribirTiempoReal() {
             previewText: "🟢 Se conectó en vivo",
             isPrivate: true,
             dedupKey: `live_online_${uidStr}`,
-            liveEvent: true
+            oncePerSession: true
           });
         }
       }
     })
-    .on("presence", { event: "leave" }, ({ key, leftPresences }) => {
+    .on("presence", { event: "leave" }, ({ key }) => {
       const uidStr = key ? String(key) : "";
-      const estabaOnline = Boolean(uidStr && onlineUsersSet.has(uidStr));
       syncPresenceFromChannel(ch);
-      const sigueOnline = Boolean(uidStr && onlineUsersSet.has(uidStr));
-      if (
-        typeof currentProfile !== "undefined" &&
-        currentProfile?.rol === "admin" &&
-        uidStr &&
-        uidStr !== String(currentUser.id) &&
-        estabaOnline &&
-        !sigueOnline
-      ) {
-        const p = Array.isArray(leftPresences) ? leftPresences[0] : null;
-        const prof = typeof perfilesPorId !== "undefined" ? perfilesPorId?.[uidStr] : null;
-        const nombreCompletoPerfil = prof
-          ? `${prof.nombre || ""} ${prof.primer_apellido || ""}`.trim()
-          : "";
-        const nombre = nombreCompletoPerfil || p?.user_name || "Un usuario";
-        if (typeof mostrarNotificacionFlotante === "function") {
-          mostrarNotificacionFlotante({
-            senderId: uidStr,
-            senderName: nombre,
-            previewText: "🔴 Se desconectó",
-            isPrivate: true,
-            dedupKey: `live_offline_${uidStr}`,
-            liveEvent: true
-          });
-        }
-      }
-    })
-    .on("broadcast", { event: "presence_event" }, ({ payload }) => {
-      if (!payload?.user_id || String(payload.user_id) === String(currentUser.id)) return;
-      const uidStr = String(payload.user_id);
-      const isJoin = payload.status === "online";
-      if (isJoin) {
-        onlineUsersSet.add(uidStr);
-      } else {
-        onlineUsersSet.delete(uidStr);
-      }
-      if (typeof actualizarChipPresenciaPeer === "function") actualizarChipPresenciaPeer();
-      if (typeof refrescarOpcionesSelectorMiembros === "function") refrescarOpcionesSelectorMiembros();
-
-      if (typeof currentProfile !== "undefined" && currentProfile?.rol === "admin") {
-        const prof = typeof perfilesPorId !== "undefined" ? perfilesPorId?.[uidStr] : null;
-        const nombre = (prof ? `${prof.nombre || ""} ${prof.primer_apellido || ""}`.trim() : "") || payload.user_name || "Un usuario";
-        if (typeof mostrarNotificacionFlotante === "function") {
-          mostrarNotificacionFlotante({
-            senderId: uidStr,
-            senderName: nombre,
-            previewText: isJoin ? "🟢 Se conectó en vivo" : "🔴 Se desconectó",
-            isPrivate: true,
-            dedupKey: `live_${isJoin ? "online" : "offline"}_${uidStr}`,
-            liveEvent: true
-          });
-        }
+      if (uidStr) {
+        try {
+          sessionStorage.removeItem(`sofi_notified_online_${uidStr}`);
+        } catch (e) {}
       }
     })
     .on("broadcast", { event: "new_message" }, async ({ payload }) => {
@@ -696,18 +645,7 @@ async function suscribirTiempoReal() {
             online_at: new Date().toISOString()
           });
         } catch (e) {}
-        try {
-          await ch.send({
-            type: "broadcast",
-            event: "presence_event",
-            payload: {
-              user_id: String(currentUser.id),
-              user_name: nombreActual,
-              status: "online",
-              ts: Date.now()
-            }
-          });
-        } catch (e) {}
+
         syncPresenceFromChannel(ch);
       } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
         if (typeof setConnectionStatusPill === "function") {
