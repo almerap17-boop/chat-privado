@@ -515,6 +515,8 @@ let unreadPrivateBySender = {};
       const esPrivado = chatMode === "private";
       if (!esPrivado || !currentUser) {
         chip.classList.add("hidden");
+        chip.classList.remove("is-online", "is-offline");
+        if (label) label.textContent = "";
         return;
       }
 
@@ -2762,23 +2764,7 @@ let unreadPrivateBySender = {};
       }
     });
 
-    window.addEventListener("beforeunload", () => {
-      if (typeof rtChannel !== "undefined" && rtChannel && currentUser) {
-        const nombreActual = `${currentProfile?.nombre || ""} ${currentProfile?.primer_apellido || ""}`.trim() || "Miembro";
-        try {
-          rtChannel.send({
-            type: "broadcast",
-            event: "presence_event",
-            payload: {
-              user_id: String(currentUser.id),
-              user_name: nombreActual,
-              status: "offline",
-              ts: Date.now()
-            }
-          });
-        } catch (e) {}
-      }
-    });
+
 
     function escapeHtml(str) {
       return String(str).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
