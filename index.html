@@ -3139,5 +3139,34 @@ let unreadPrivateBySender = {};
       return String(str).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
   </script>
+
+  <!-- PANTALLA DE BLOQUEO Y REPORTE POR INCUMPLIMIENTO / ABUSO -->
+<div id="account-blocked-screen" class="hidden" style="position:fixed;inset:0;z-index:99999;background:radial-gradient(circle at top,#2a0b12 0%,#0b0f14 62%,#06080b 100%);color:#f8fafc;display:flex;align-items:center;justify-content:center;padding:20px;font-family:system-ui,-apple-system,sans-serif;">
+  <div style="max-width:480px;width:100%;background:rgba(15,23,32,0.96);border:1px solid rgba(239,68,68,0.45);border-radius:20px;padding:28px 24px;box-shadow:0 24px 60px rgba(0,0,0,0.75);text-align:center;">
+    <div style="width:68px;height:68px;margin:0 auto 14px;border-radius:50%;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.5);display:flex;align-items:center;justify-content:center;font-size:32px;">
+      🚫
+    </div>
+    <div style="display:inline-block;padding:4px 12px;border-radius:999px;background:rgba(239,68,68,0.18);border:1px solid rgba(239,68,68,0.4);color:#fca5a5;font-size:0.75rem;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:10px;">
+      Cuenta Suspendida y Reportada
+    </div>
+    <h2 style="margin:0 0 10px;font-size:1.38rem;font-weight:800;color:#ffffff;line-height:1.25;">
+      Acceso bloqueado por actividad irregular
+    </h2>
+    <p id="blocked-screen-reason" style="margin:0 0 16px;font-size:0.92rem;color:#cbd5e1;line-height:1.55;">
+      Nuestro sistema de seguridad detectó un patrón de envío masivo, automatizado o contrario a las normas de uso de <strong>EL CHAT DE SOFI</strong>.
+    </p>
+    <div style="background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.28);border-radius:12px;padding:12px 14px;text-align:left;font-size:0.81rem;color:#e2e8f0;line-height:1.5;margin-bottom:18px;">
+      <div><strong>Estado de cuenta:</strong> Bloqueada permanentemente</div>
+      <div><strong>Registro de incidente:</strong> <span id="blocked-incident-code">INC-SEG-0000</span></div>
+      <div style="margin-top:6px;color:#fda4af;">
+        El intento de saturación, spam o uso indebido ha quedado registrado junto con los metadatos de sesión asociados a tu perfil.
+      </div>
+    </div>
+    <button onclick="cerrarPantallaBloqueoYSalir()" style="width:100%;padding:12px 16px;border:none;border-radius:12px;background:#ef4444;color:#ffffff;font-weight:700;font-size:0.94rem;cursor:pointer;">
+      Entendido · Salir
+    </button>
+  </div>
+</div>
+  
 </body>
 </html>
