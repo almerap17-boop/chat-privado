@@ -1253,15 +1253,37 @@
       const peerId = obtenerDestinatarioPrivadoId();
       if (!peerId || currentProfile?.rol !== "admin") return;
       const idStr = String(peerId);
+
+      // 1. Marcar chat inhabilitado localmente
       chatsInhabilitadosPorSofi.add(idStr);
       guardarChatsInhabilitadosLocal();
+
+      // 2. Bloquear permanentemente en Supabase (perfiles.bloqueado = true) para prohibir inicio de sesión
+      try {
+        await sb.from("perfiles").update({ bloqueado: true }).eq("id", peerId);
+      } catch (e) {
+        console.warn("Error actualizando bloqueo permanente en perfiles:", e);
+      }
+      if (perfilesPorId[idStr]) {
+        perfilesPorId[idStr] = { ...perfilesPorId[idStr], bloqueado: true };
+      }
+
+      refrescarOpcionesSelectorMiembros();
       actualizarEstadoBloqueoPeerEnChat();
       actualizarModoUI();
+
+      // 3. Notificar en tiempo real para expulsar al usuario inmediatamente si está conectado
       if (typeof rtChannel !== "undefined" && rtChannel && typeof rtChannel.send === "function") {
         await rtChannel.send({
           type: "broadcast",
           event: "peer_chat_disabled",
-          payload: { peer_id: idStr, disabled: true, ts: Date.now() }
+          payload: {
+            peer_id: idStr,
+            disabled: true,
+            blocked_permanently: true,
+            motivo: "Tu cuenta ha sido bloqueada e inhabilitada por Sofi por infringir e irrespetar las normas y políticas del chat.",
+            ts: Date.now()
+          }
         }).catch(() => {});
       }
     }
@@ -1270,10 +1292,35 @@
       const peerId = obtenerDestinatarioPrivadoId();
       if (!peerId || currentProfile?.rol !== "admin") return;
       const idStr = String(peerId);
+
       chatsInhabilitadosPorSofi.delete(idStr);
       guardarChatsInhabilitadosLocal();
+
+      try {
+        await sb.from("perfiles").update({ bloqueado: false }).eq("id", peerId);
+      } catch (e) {
+        console.warn("Error levantando bloqueo en perfiles:", e);
+      }
+      if (perfilesPorId[idStr]) {
+        perfilesPorId[idStr] = { ...perfilesPorId[idStr], bloqueado: false };
+      }
+
+      refrescarOpcionesSelectorMiembros();
       actualizarEstadoBloqueoPeerEnChat();
       actualizarModoUI();
+
+      if (typeof rtChannel !== "undefined" && rtChannel && typeof rtChannel.send === "function") {
+        await rtChannel.send({
+          type: "broadcast",
+          event: "peer_chat_disabled",
+          payload: {
+            peer_id: idStr,
+            disabled: false,
+            blocked_permanently: false,
+            ts: Date.now()
+          }
+        }).catch(() => {});
+      }
     }
 
     function actualizarEstadoBloqueoPeerEnChat() {
@@ -1477,6 +1524,17 @@
         registroEnCurso = false;
         verificandoBloqueoLogin = true;
         try {
+          // Pre-chequeo por correo antes de autenticar para denegar de raíz usuarios bloqueados
+          const preChequeo = await verificarEstadoBloqueoUsuario(null, email);
+          if (preChequeo.bloqueado) {
+            await expulsarUsuarioBloqueadoDeInmediato(
+              { id: preChequeo.perfil?.id || "", email },
+              preChequeo.perfil,
+              "Intento de inicio de sesión bloqueado previamente por correo"
+            );
+            return;
+          }
+
           const { data: loginData, error } = await sb.auth.signInWithPassword({ email, password });
           if (error) {
             errEl.textContent = "Error al entrar: " + error.message;
