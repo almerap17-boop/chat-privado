@@ -474,6 +474,11 @@ async function suscribirTiempoReal() {
     .on("broadcast", { event: "new_private_message" }, async ({ payload }) => {
       await manejarMensajePrivadoEntrante(payload);
     })
+    .on("broadcast", { event: "photo_viewed_1x" }, ({ payload }) => {
+      if (payload && typeof actualizarEstadoFotoVistaEnUI === "function") {
+        actualizarEstadoFotoVistaEnUI(payload);
+      }
+    })
     .on("broadcast", { event: "activity" }, ({ payload }) => {
       if (!payload?.user_id || payload.user_id === currentUser.id) return;
 
@@ -535,6 +540,17 @@ async function suscribirTiempoReal() {
       { event: "INSERT", schema: "public", table: "mensajes_privados" },
       async (payload) => {
         await manejarMensajePrivadoEntrante(payload?.new);
+      }
+    )
+    .on(
+      "postgres_changes",
+      { event: "UPDATE", schema: "public", table: "mensajes_privados" },
+      async (payload) => {
+        const updated = payload?.new;
+        if (!updated?.id || !currentUser) return;
+        if (typeof actualizarEstadoFotoVistaEnUI === "function") {
+          actualizarEstadoFotoVistaEnUI(updated);
+        }
       }
     )
     .on(
