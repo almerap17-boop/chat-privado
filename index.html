@@ -103,6 +103,37 @@
       border-radius: 999px;
       text-transform: uppercase;
     }
+
+    .sofi-peer-blocked-banner {
+      margin: 8px 12px 0;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: rgba(225, 29, 72, 0.14);
+      border: 1px solid rgba(251, 113, 133, 0.45);
+      color: #fecdd3;
+      font-size: 0.84rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .sofi-peer-blocked-banner strong {
+      color: #fda4af;
+    }
+    .sofi-chat-disabled-btn {
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid rgba(251, 113, 133, 0.5);
+      background: rgba(190, 18, 60, 0.35);
+      color: #ffe4e6;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .sofi-chat-disabled-btn:hover {
+      background: rgba(225, 29, 72, 0.55);
+    }
   </style>
 </head>
 <body>
@@ -286,6 +317,13 @@
 
     <div id="sofi-busy-banner" class="sofi-busy-banner hidden">
       📹 Sofi está en videollamada en este momento. Espera un momento para intentar de nuevo.
+    </div>
+
+    <div id="sofi-peer-blocked-banner" class="sofi-peer-blocked-banner hidden">
+      <span id="sofi-peer-blocked-text">🚫 Usuario bloqueado · Chat inhabilitado.</span>
+      <button type="button" id="btn-disable-peer-chat" class="sofi-chat-disabled-btn" onclick="inhabilitarChatConPeerActual()">
+        🔒 Inhabilitar chat
+      </button>
     </div>
 
         <div style="padding:0 12px 6px; display:flex; justify-content:flex-end; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -1163,6 +1201,133 @@ let unreadPrivateBySender = {};
     }
 
 
+
+    // =========================================================================
+    // ESTADO VISIBLE DE USUARIO BLOQUEADO E INHABILITACIÓN DE CHAT PARA SOFI
+    // =========================================================================
+    let chatsInhabilitadosPorSofi = new Set();
+
+    function getDisabledChatsKey(uid = currentUser?.id) {
+      return `sofi_disabled_chats_${uid || "anon"}`;
+    }
+
+    function cargarChatsInhabilitadosLocal() {
+      if (!currentUser?.id) {
+        chatsInhabilitadosPorSofi = new Set();
+        return;
+      }
+      try {
+        const arr = JSON.parse(localStorage.getItem(getDisabledChatsKey(currentUser.id)) || "[]");
+        chatsInhabilitadosPorSofi = new Set(Array.isArray(arr) ? arr.map(String) : []);
+      } catch (e) {
+        chatsInhabilitadosPorSofi = new Set();
+      }
+    }
+
+    function guardarChatsInhabilitadosLocal() {
+      if (!currentUser?.id) return;
+      try {
+        localStorage.setItem(getDisabledChatsKey(currentUser.id), JSON.stringify([...chatsInhabilitadosPorSofi]));
+      } catch (e) {}
+    }
+
+    function esPeerBloqueadoOChatInhabilitado(peerId) {
+      if (!peerId) return { bloqueado: false, inhabilitado: false, perfil: null };
+      const idStr = String(peerId);
+      const prof = perfilesPorId?.[idStr] || null;
+      const bloqueado = Boolean(prof?.bloqueado);
+      const inhabilitado = chatsInhabilitadosPorSofi.has(idStr);
+      return { bloqueado, inhabilitado, perfil: prof };
+    }
+
+    async function inhabilitarChatConPeerActual() {
+      const peerId = obtenerDestinatarioPrivadoId();
+      if (!peerId || currentProfile?.rol !== "admin") return;
+      const idStr = String(peerId);
+      chatsInhabilitadosPorSofi.add(idStr);
+      guardarChatsInhabilitadosLocal();
+      actualizarEstadoBloqueoPeerEnChat();
+      actualizarModoUI();
+      if (typeof rtChannel !== "undefined" && rtChannel && typeof rtChannel.send === "function") {
+        await rtChannel.send({
+          type: "broadcast",
+          event: "peer_chat_disabled",
+          payload: { peer_id: idStr, disabled: true, ts: Date.now() }
+        }).catch(() => {});
+      }
+    }
+
+    async function habilitarChatConPeerActual() {
+      const peerId = obtenerDestinatarioPrivadoId();
+      if (!peerId || currentProfile?.rol !== "admin") return;
+      const idStr = String(peerId);
+      chatsInhabilitadosPorSofi.delete(idStr);
+      guardarChatsInhabilitadosLocal();
+      actualizarEstadoBloqueoPeerEnChat();
+      actualizarModoUI();
+    }
+
+    function actualizarEstadoBloqueoPeerEnChat() {
+      const banner = document.getElementById("sofi-peer-blocked-banner");
+      const textEl = document.getElementById("sofi-peer-blocked-text");
+      const btnDisable = document.getElementById("btn-disable-peer-chat");
+      if (!banner || !textEl) return;
+
+      if (chatMode !== "private" || !currentUser) {
+        banner.classList.add("hidden");
+        return;
+      }
+
+      const peerId = obtenerDestinatarioPrivadoId();
+      if (!peerId) {
+        banner.classList.add("hidden");
+        return;
+      }
+
+      const { bloqueado, inhabilitado, perfil } = esPeerBloqueadoOChatInhabilitado(peerId);
+      const nombrePeer = perfil
+        ? (`${perfil.nombre || ""} ${perfil.primer_apellido || ""}`.trim() || perfil.correo || "Usuario")
+        : "Este usuario";
+
+      if (currentProfile?.rol === "admin") {
+        if (bloqueado || inhabilitado) {
+          banner.classList.remove("hidden");
+          if (bloqueado && inhabilitado) {
+            textEl.innerHTML = `🚫 <strong>${escapeHtml(nombrePeer)}</strong> está <strong>BLOQUEADO</strong> y el chat está <strong>INHABILITADO</strong>.`;
+          } else if (bloqueado) {
+            textEl.innerHTML = `🚫 <strong>${escapeHtml(nombrePeer)}</strong> está <strong>BLOQUEADO</strong> por el sistema/admin. No se puede chatear.`;
+          } else {
+            textEl.innerHTML = `🔒 Chat con <strong>${escapeHtml(nombrePeer)}</strong> <strong>INHABILITADO</strong> por Sofi.`;
+          }
+          if (btnDisable) {
+            if (inhabilitado) {
+              btnDisable.textContent = "🔓 Habilitar chat";
+              btnDisable.onclick = habilitarChatConPeerActual;
+            } else {
+              btnDisable.textContent = "🔒 Inhabilitar chat";
+              btnDisable.onclick = inhabilitarChatConPeerActual;
+            }
+          }
+        } else {
+          banner.classList.remove("hidden");
+          textEl.innerHTML = `Chat privado activo con <strong>${escapeHtml(nombrePeer)}</strong>.`;
+          if (btnDisable) {
+            btnDisable.textContent = "🔒 Inhabilitar chat";
+            btnDisable.onclick = inhabilitarChatConPeerActual;
+          }
+        }
+      } else {
+        // Si es un miembro normal y el sistema lo marcó bloqueado o inhabilitó el chat
+        if (bloqueado || inhabilitado) {
+          banner.classList.remove("hidden");
+          textEl.innerHTML = `🚫 Tu acceso a este chat ha sido <strong>BLOQUEADO / INHABILITADO</strong>.`;
+          if (btnDisable) btnDisable.classList.add("hidden");
+        } else {
+          banner.classList.add("hidden");
+        }
+      }
+    }
+
     // =========================================================================
     // CONTROL ESTRICTO DE CUENTAS BLOQUEADAS Y AVISO A SOFI
     // =========================================================================
@@ -1396,6 +1561,7 @@ let unreadPrivateBySender = {};
       isLoadingSession = true;
       try {
         currentUser = user;
+        cargarChatsInhabilitadosLocal();
         const estadoInicial = await verificarEstadoBloqueoUsuario(user.id);
         if (estadoInicial.bloqueado) {
           try { sessionStorage.removeItem(`sofi_perfil_fast_${user.id}`); } catch (e) {}
@@ -1506,7 +1672,7 @@ let unreadPrivateBySender = {};
       if (currentProfile?.rol === "admin") {
         const { data: miembros } = await sb
           .from("perfiles")
-          .select("id, nombre, primer_apellido, pais, ciudad, rol")
+          .select("id, nombre, primer_apellido, correo, pais, ciudad, rol, bloqueado")
           .neq("id", currentUser.id)
           .order("nombre", { ascending: true });
 
@@ -1569,30 +1735,41 @@ let unreadPrivateBySender = {};
       }
 
       const esAdmin = currentProfile?.rol === "admin";
-      const puedeEscribirEnModoActual = esPrivado || esAdmin;
+      const estadoPeer = esPrivado ? esPeerBloqueadoOChatInhabilitado(peerId) : { bloqueado: false, inhabilitado: false };
+      const bloqueadoEnPrivado = esPrivado && (estadoPeer.bloqueado || estadoPeer.inhabilitado);
+
+      if (btnFoto1x) {
+        btnFoto1x.classList.toggle("hidden", !esPrivado || bloqueadoEnPrivado);
+      }
+
+      const puedeEscribirEnModoActual = (esPrivado && !bloqueadoEnPrivado) || esAdmin;
       const sendBtn = document.getElementById("btn-send");
 
       const msgLockedOverlay = document.getElementById("msg-locked-overlay");
       const sendLockedOverlay = document.getElementById("send-locked-overlay");
-      const bloqueadoPorSalaGeneral = !puedeEscribirEnModoActual;
+      const bloqueadoPorRestriccion = !puedeEscribirEnModoActual;
 
       if (msgLockedOverlay) {
-        msgLockedOverlay.classList.toggle("hidden", !bloqueadoPorSalaGeneral);
+        msgLockedOverlay.classList.toggle("hidden", !bloqueadoPorRestriccion);
       }
       if (sendLockedOverlay) {
-        sendLockedOverlay.classList.toggle("hidden", !bloqueadoPorSalaGeneral);
+        sendLockedOverlay.classList.toggle("hidden", !bloqueadoPorRestriccion);
       }
 
       if (msgInput) {
         msgInput.disabled = false;
-        msgInput.readOnly = bloqueadoPorSalaGeneral;
+        msgInput.readOnly = bloqueadoPorRestriccion;
         msgInput.style.opacity = puedeEscribirEnModoActual ? "1" : "0.65";
         msgInput.style.cursor = puedeEscribirEnModoActual ? "text" : "pointer";
-        msgInput.placeholder = esPrivado
-          ? "Escribe un mensaje privado..."
-          : (esAdmin
-            ? "Escribe un anuncio en la sala general..."
-            : "Solo Sofi puede escribir en la sala general · Toca aquí o usa Privado con Sofi");
+        msgInput.placeholder = bloqueadoEnPrivado
+          ? (estadoPeer.bloqueado
+            ? "Usuario BLOQUEADO · Chat inhabilitado"
+            : "Chat INHABILITADO por Sofi")
+          : (esPrivado
+            ? "Escribe un mensaje privado..."
+            : (esAdmin
+              ? "Escribe un anuncio en la sala general..."
+              : "Solo Sofi puede escribir en la sala general · Toca aquí o usa Privado con Sofi"));
       }
 
       if (sendBtn) {
@@ -1601,6 +1778,7 @@ let unreadPrivateBySender = {};
         sendBtn.style.cursor = "pointer";
       }
 
+      actualizarEstadoBloqueoPeerEnChat();
       actualizarUIEmision();
     }
 
@@ -1916,11 +2094,23 @@ let unreadPrivateBySender = {};
             );
             return;
           }
+          const estadoLocalPeer = esPeerBloqueadoOChatInhabilitado(peerId);
+          if (estadoLocalPeer.inhabilitado && currentProfile?.rol !== "admin") {
+            alert("Este chat está inhabilitado.");
+            return;
+          }
           if (currentProfile?.rol === "admin") {
             const chequeoPeer = await verificarEstadoBloqueoUsuario(peerId);
             if (chequeoPeer.bloqueado) {
+              if (perfilesPorId[String(peerId)]) perfilesPorId[String(peerId)].bloqueado = true;
+              actualizarEstadoBloqueoPeerEnChat();
+              actualizarModoUI();
               await notificarSofiUsuarioBloqueado(chequeoPeer.perfil, "Intento de enviar mensaje a usuario bloqueado");
               alert("Este usuario está BLOQUEADO de forma permanente. Por seguridad, no puedes chatear con esta cuenta.");
+              return;
+            }
+            if (estadoLocalPeer.inhabilitado) {
+              alert("Has inhabilitado este chat. Habilítalo primero si deseas enviar mensajes.");
               return;
             }
           }
@@ -2735,6 +2925,17 @@ let unreadPrivateBySender = {};
 
     async function toggleBloqueo(uid, bloquear) {
       await sb.from("perfiles").update({ bloqueado: bloquear }).eq("id", uid);
+      const idStr = String(uid);
+      if (perfilesPorId[idStr]) {
+        perfilesPorId[idStr] = { ...perfilesPorId[idStr], bloqueado: Boolean(bloquear) };
+      }
+      if (bloquear) {
+        chatsInhabilitadosPorSofi.add(idStr);
+        guardarChatsInhabilitadosLocal();
+      }
+      refrescarOpcionesSelectorMiembros();
+      actualizarEstadoBloqueoPeerEnChat();
+      actualizarModoUI();
       abrirAdmin();
     }
 
