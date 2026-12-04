@@ -507,6 +507,8 @@
     let selfiePreviewUrl = null;
     let pendingRegisteredEmail = "";
     let registroEnCurso = false;
+    let verificandoBloqueoLogin = false;
+    let blockWatchdogInterval = null;
 
     let chatMode = "group";
     let sofiAdminProfile = null;
@@ -522,10 +524,10 @@
     let activePrivatePeerId = "";
     let rejectedRoomId = "";
 
-let unreadPrivateBySender = {};
+    let unreadPrivateBySender = {};
     let soundEnabled = true;
 
-        const PASS_ORDERS_KEY = "sofi_pass_orders_v1";
+    const PASS_ORDERS_KEY = "sofi_pass_orders_v1";
     let ordenesCache = [];
     let supabaseOrdersEnabled = true;
 
@@ -633,7 +635,7 @@ let unreadPrivateBySender = {};
         allToasts[allToasts.length - 1].remove();
       }
 
-      playNotificationChime();
+      if (typeof playNotificationChime === "function") playNotificationChime();
       setTimeout(removeToast, 5500);
     }
 
@@ -650,7 +652,7 @@ let unreadPrivateBySender = {};
         const idStr = String(m.id);
         const opt = document.createElement("option");
         opt.value = m.id;
-        if (m.bloqueado) {
+        if (esValorBloqueado(m.bloqueado)) {
           opt.textContent = `🚫 ${m.nombre} ${m.primer_apellido} · BLOQUEADO (No chatear)`;
           select.appendChild(opt);
           return;
@@ -874,7 +876,7 @@ let unreadPrivateBySender = {};
       const box = document.getElementById("user-tx-history");
       if (!box || !currentUser?.id) return;
       await sincronizarOrdenesPases();
-        await sincronizarHistorialLlamadas();
+      await sincronizarHistorialLlamadas();
       const mias = leerOrdenesPases().filter((o) => String(o.user_id) === String(currentUser.id));
       if (!mias.length) {
         box.innerHTML = '<div style="color:#94a3b8;padding:6px;">Aún no tienes transacciones registradas con Sofi.</div>';
@@ -1200,7 +1202,14 @@ let unreadPrivateBySender = {};
       }
     }
 
-
+    function esValorBloqueado(val) {
+      if (val === true || val === 1) return true;
+      if (typeof val === "string") {
+        const clean = val.trim().toLowerCase();
+        return clean === "true" || clean === "1" || clean === "t" || clean === "si" || clean === "yes";
+      }
+      return false;
+    }
 
     // =========================================================================
     // ESTADO VISIBLE DE USUARIO BLOQUEADO E INHABILITACIÓN DE CHAT PARA SOFI
@@ -1235,7 +1244,7 @@ let unreadPrivateBySender = {};
       if (!peerId) return { bloqueado: false, inhabilitado: false, perfil: null };
       const idStr = String(peerId);
       const prof = perfilesPorId?.[idStr] || null;
-      const bloqueado = Boolean(prof?.bloqueado);
+      const bloqueado = esValorBloqueado(prof?.bloqueado);
       const inhabilitado = chatsInhabilitadosPorSofi.has(idStr);
       return { bloqueado, inhabilitado, perfil: prof };
     }
@@ -1300,6 +1309,7 @@ let unreadPrivateBySender = {};
             textEl.innerHTML = `🔒 Chat con <strong>${escapeHtml(nombrePeer)}</strong> <strong>INHABILITADO</strong> por Sofi.`;
           }
           if (btnDisable) {
+            btnDisable.classList.remove("hidden");
             if (inhabilitado) {
               btnDisable.textContent = "🔓 Habilitar chat";
               btnDisable.onclick = habilitarChatConPeerActual;
@@ -1312,12 +1322,12 @@ let unreadPrivateBySender = {};
           banner.classList.remove("hidden");
           textEl.innerHTML = `Chat privado activo con <strong>${escapeHtml(nombrePeer)}</strong>.`;
           if (btnDisable) {
+            btnDisable.classList.remove("hidden");
             btnDisable.textContent = "🔒 Inhabilitar chat";
             btnDisable.onclick = inhabilitarChatConPeerActual;
           }
         }
       } else {
-        // Si es un miembro normal y el sistema lo marcó bloqueado o inhabilitó el chat
         if (bloqueado || inhabilitado) {
           banner.classList.remove("hidden");
           textEl.innerHTML = `🚫 Tu acceso a este chat ha sido <strong>BLOQUEADO / INHABILITADO</strong>.`;
@@ -1331,34 +1341,51 @@ let unreadPrivateBySender = {};
     // =========================================================================
     // CONTROL ESTRICTO DE CUENTAS BLOQUEADAS Y AVISO A SOFI
     // =========================================================================
-    async function verificarEstadoBloqueoUsuario(userId) {
-      if (!userId) return { bloqueado: false, perfil: null };
-      try {
-        const { data: rpcBlocked, error: rpcErr } = await sb.rpc("verificar_usuario_bloqueado", { p_user_id: userId });
-        if (!rpcErr && typeof rpcBlocked === "boolean") {
-          let perfilInfo = perfilesPorId[String(userId)] || null;
-          try {
-            const { data: pData } = await sb
-              .from("perfiles")
-              .select("id, nombre, primer_apellido, correo, bloqueado, rol")
-              .eq("id", userId)
-              .single();
-            if (pData) perfilInfo = pData;
-          } catch (e) {}
-          return { bloqueado: rpcBlocked, perfil: perfilInfo };
-        }
-      } catch (e) {}
-      try {
-        const { data, error } = await sb
-          .from("perfiles")
-          .select("id, nombre, primer_apellido, correo, bloqueado, rol")
-          .eq("id", userId)
-          .single();
-        if (!error && data) {
-          return { bloqueado: Boolean(data.bloqueado), perfil: data };
-        }
-      } catch (e) {}
-      return { bloqueado: false, perfil: null };
+    async function verificarEstadoBloqueoUsuario(userId, emailFallback = "") {
+      if (!userId && !emailFallback) return { bloqueado: false, perfil: null };
+      let perfilInfo = userId ? (perfilesPorId[String(userId)] || null) : null;
+      let isBlocked = esValorBloqueado(perfilInfo?.bloqueado);
+
+      if (userId) {
+        try {
+          const { data: rpcBlocked, error: rpcErr } = await sb.rpc("verificar_usuario_bloqueado", { p_user_id: userId });
+          if (!rpcErr && esValorBloqueado(rpcBlocked)) {
+            isBlocked = true;
+          }
+        } catch (e) {}
+
+        try {
+          const { data: pData, error: pErr } = await sb
+            .from("perfiles")
+            .select("id, nombre, primer_apellido, correo, bloqueado, rol")
+            .eq("id", userId)
+            .maybeSingle();
+          if (!pErr && pData) {
+            perfilInfo = pData;
+            if (esValorBloqueado(pData.bloqueado)) {
+              isBlocked = true;
+            }
+          }
+        } catch (e) {}
+      }
+
+      if (!isBlocked && emailFallback) {
+        try {
+          const { data: pEmailData, error: pEmailErr } = await sb
+            .from("perfiles")
+            .select("id, nombre, primer_apellido, correo, bloqueado, rol")
+            .ilike("correo", emailFallback.trim())
+            .maybeSingle();
+          if (!pEmailErr && pEmailData) {
+            if (!perfilInfo) perfilInfo = pEmailData;
+            if (esValorBloqueado(pEmailData.bloqueado)) {
+              isBlocked = true;
+            }
+          }
+        } catch (e) {}
+      }
+
+      return { bloqueado: isBlocked, perfil: perfilInfo };
     }
 
     async function notificarSofiUsuarioBloqueado(perfilObj, motivo = "Intento de acceso o actividad con cuenta bloqueada") {
@@ -1399,6 +1426,42 @@ let unreadPrivateBySender = {};
       } catch (e) {}
     }
 
+    async function expulsarUsuarioBloqueadoDeInmediato(userObj, perfilObj, motivoLog = "Cuenta bloqueada") {
+      const uid = userObj?.id || perfilObj?.id || "";
+      if (uid) {
+        try { sessionStorage.removeItem(`sofi_perfil_fast_${uid}`); } catch (e) {}
+      }
+      if (blockWatchdogInterval) {
+        clearInterval(blockWatchdogInterval);
+        blockWatchdogInterval = null;
+      }
+      await notificarSofiUsuarioBloqueado(perfilObj || { id: uid, correo: userObj?.email }, motivoLog);
+      try { await sb.auth.signOut(); } catch (e) {}
+      currentUser = null;
+      currentProfile = null;
+      const errEl = document.getElementById("auth-error");
+      if (errEl) {
+        errEl.textContent = "⛔ Tu cuenta ha sido bloqueada de forma permanente. No tienes permitido iniciar sesión.";
+      }
+      mostrarPantallaCuentaBloqueada(
+        "Tu cuenta en EL CHAT DE SOFI ha sido bloqueada de forma permanente por actividad irregular o indebida. No podrás iniciar sesión ni volver a registrarte con este correo, número de teléfono, dispositivo ni desde la misma red WiFi o datos móviles."
+      );
+    }
+
+    function iniciarVigilanciaBloqueoActivo() {
+      if (blockWatchdogInterval) {
+        clearInterval(blockWatchdogInterval);
+        blockWatchdogInterval = null;
+      }
+      blockWatchdogInterval = setInterval(async () => {
+        if (!currentUser || currentProfile?.rol === "admin") return;
+        const estado = await verificarEstadoBloqueoUsuario(currentUser.id, currentUser.email || "");
+        if (estado.bloqueado) {
+          await expulsarUsuarioBloqueadoDeInmediato(currentUser, estado.perfil, "Cuenta bloqueada durante sesión activa");
+        }
+      }, 12000);
+    }
+
     async function handleAuth() {
       const errEl = document.getElementById("auth-error");
       errEl.textContent = "";
@@ -1412,22 +1475,28 @@ let unreadPrivateBySender = {};
 
       if (mode === "login") {
         registroEnCurso = false;
-        const { data: loginData, error } = await sb.auth.signInWithPassword({ email, password });
-        if (error) {
-          errEl.textContent = "Error al entrar: " + error.message;
-          return;
-        }
-        if (loginData?.user) {
-          const estadoBloqueo = await verificarEstadoBloqueoUsuario(loginData.user.id);
-          if (estadoBloqueo.bloqueado) {
-            try { sessionStorage.removeItem(`sofi_perfil_fast_${loginData.user.id}`); } catch (e) {}
-            await notificarSofiUsuarioBloqueado(estadoBloqueo.perfil, "Intento de inicio de sesión con cuenta bloqueada");
-            try { await sb.auth.signOut(); } catch (e) {}
-            mostrarPantallaCuentaBloqueada(
-              "Tu cuenta en EL CHAT DE SOFI ha sido bloqueada de forma permanente por actividad irregular o indebida. No podrás iniciar sesión ni volver a registrarte con este correo, número de teléfono, dispositivo ni desde la misma red WiFi o datos móviles."
-            );
+        verificandoBloqueoLogin = true;
+        try {
+          const { data: loginData, error } = await sb.auth.signInWithPassword({ email, password });
+          if (error) {
+            errEl.textContent = "Error al entrar: " + error.message;
             return;
           }
+          if (loginData?.user) {
+            const estadoBloqueo = await verificarEstadoBloqueoUsuario(loginData.user.id, email);
+            if (estadoBloqueo.bloqueado) {
+              await expulsarUsuarioBloqueadoDeInmediato(
+                loginData.user,
+                estadoBloqueo.perfil,
+                "Intento de inicio de sesión con cuenta bloqueada"
+              );
+              return;
+            }
+            verificandoBloqueoLogin = false;
+            await cargarSesion(loginData.user);
+          }
+        } finally {
+          verificandoBloqueoLogin = false;
         }
       } else {
         const nombre = document.getElementById("reg-nombre").value.trim();
@@ -1506,15 +1575,14 @@ let unreadPrivateBySender = {};
     }
 
     sb.auth.onAuthStateChange(async (event, session) => {
-      if (registroEnCurso) return;
+      if (registroEnCurso || verificandoBloqueoLogin) return;
       if (session?.user) {
-        const estadoBloqueo = await verificarEstadoBloqueoUsuario(session.user.id);
+        const estadoBloqueo = await verificarEstadoBloqueoUsuario(session.user.id, session.user.email || "");
         if (estadoBloqueo.bloqueado) {
-          try { sessionStorage.removeItem(`sofi_perfil_fast_${session.user.id}`); } catch (e) {}
-          await notificarSofiUsuarioBloqueado(estadoBloqueo.perfil, "Sesión bloqueada detectada en cambio de estado");
-          try { await sb.auth.signOut(); } catch (e) {}
-          mostrarPantallaCuentaBloqueada(
-            "Tu cuenta en EL CHAT DE SOFI ha sido bloqueada de forma permanente por actividad irregular o indebida. No podrás iniciar sesión ni volver a registrarte con este correo, número de teléfono, dispositivo ni desde la misma red WiFi o datos móviles."
+          await expulsarUsuarioBloqueadoDeInmediato(
+            session.user,
+            estadoBloqueo.perfil,
+            "Sesión bloqueada detectada en cambio de estado"
           );
           return;
         }
@@ -1523,13 +1591,21 @@ let unreadPrivateBySender = {};
         }
       } else {
         finalizarVideo();
+        if (blockWatchdogInterval) {
+          clearInterval(blockWatchdogInterval);
+          blockWatchdogInterval = null;
+        }
         if (typeof desconectarTiempoReal === "function") {
           await desconectarTiempoReal();
         }
         currentUser = null;
         currentProfile = null;
         ordenesCache = [];
-        document.getElementById("auth-screen").classList.remove("hidden");
+        const blockedScreen = document.getElementById("account-blocked-screen");
+        const isBlockedScreenVisible = blockedScreen && !blockedScreen.classList.contains("hidden");
+        if (!isBlockedScreenVisible) {
+          document.getElementById("auth-screen").classList.remove("hidden");
+        }
         document.getElementById("app-screen").classList.add("hidden");
       }
     });
@@ -1545,6 +1621,7 @@ let unreadPrivateBySender = {};
     };
 
     function aplicarPerfilEnUI(perfil) {
+      if (esValorBloqueado(perfil?.bloqueado)) return;
       currentProfile = perfil;
       document.getElementById("auth-screen")?.classList.add("hidden");
       document.getElementById("app-screen")?.classList.remove("hidden");
@@ -1562,20 +1639,19 @@ let unreadPrivateBySender = {};
       try {
         currentUser = user;
         cargarChatsInhabilitadosLocal();
-        const estadoInicial = await verificarEstadoBloqueoUsuario(user.id);
+        const estadoInicial = await verificarEstadoBloqueoUsuario(user.id, user.email || "");
         if (estadoInicial.bloqueado) {
-          try { sessionStorage.removeItem(`sofi_perfil_fast_${user.id}`); } catch (e) {}
-          await notificarSofiUsuarioBloqueado(estadoInicial.perfil, "Intento de abrir sesión con cuenta bloqueada");
-          try { await sb.auth.signOut(); } catch (e) {}
-          mostrarPantallaCuentaBloqueada(
-            "Tu cuenta en EL CHAT DE SOFI ha sido bloqueada de forma permanente por actividad irregular o indebida. No podrás iniciar sesión ni volver a registrarte con este correo, número de teléfono, dispositivo ni desde la misma red WiFi o datos móviles."
+          await expulsarUsuarioBloqueadoDeInmediato(
+            user,
+            estadoInicial.perfil,
+            "Intento de abrir sesión con cuenta bloqueada"
           );
           return;
         }
         const perfilCacheKey = `sofi_perfil_fast_${user.id}`;
         const cachedPerfil = fastCacheGet(perfilCacheKey);
 
-        if (cachedPerfil && !cachedPerfil.bloqueado) {
+        if (cachedPerfil && !esValorBloqueado(cachedPerfil.bloqueado)) {
           aplicarPerfilEnUI(cachedPerfil);
           const { savedMode, savedPeer } = leerPantallaGuardada(user.id);
           chatMode = savedMode;
@@ -1591,15 +1667,12 @@ let unreadPrivateBySender = {};
             const cont = document.getElementById("messages");
             if (cont) {
               cont.innerHTML = "";
-              const frag = document.createDocumentFragment();
               cachedMsgs.forEach((m) => {
-                const tempDiv = document.createElement("div");
                 if (chatMode === "private") {
                   renderMensajePrivado(m);
                 } else {
                   renderMensaje(m);
                 }
-                if (tempDiv.childNodes.length) frag.appendChild(tempDiv);
               });
               cont.scrollTop = cont.scrollHeight;
             }
@@ -1609,17 +1682,14 @@ let unreadPrivateBySender = {};
         const { data: perfil, error } = await sb.from("perfiles").select("*").eq("id", user.id).single();
         if (error || !perfil) return;
 
-        if (perfil.bloqueado) {
-          sessionStorage.removeItem(perfilCacheKey);
-          try { await sb.auth.signOut(); } catch (e) {}
-          mostrarPantallaCuentaBloqueada(
-            "Tu cuenta en EL CHAT DE SOFI ha sido bloqueada de forma permanente por actividad irregular o indebida. No podrás iniciar sesión ni volver a registrarte con este correo, número de teléfono, dispositivo ni desde la misma red WiFi o datos móviles."
-          );
+        if (esValorBloqueado(perfil.bloqueado)) {
+          await expulsarUsuarioBloqueadoDeInmediato(user, perfil, "Perfil bloqueado detectado al cargar sesión");
           return;
         }
 
         fastCacheSet(perfilCacheKey, perfil);
         aplicarPerfilEnUI(perfil);
+        iniciarVigilanciaBloqueoActivo();
 
         const { savedMode, savedPeer } = leerPantallaGuardada(user.id);
         chatMode = savedMode;
@@ -1657,7 +1727,7 @@ let unreadPrivateBySender = {};
       }
     }
 
-        async function cargarSofiYContactos() {
+    async function cargarSofiYContactos() {
       const { data: admins } = await sb
         .from("perfiles")
         .select("id, nombre, primer_apellido, rol")
@@ -1719,19 +1789,17 @@ let unreadPrivateBySender = {};
       const btnFoto1x = document.getElementById("btn-foto-1x");
 
       const esPrivado = chatMode === "private";
-      pillGroup.classList.toggle("active", !esPrivado);
-      pillPrivate.classList.toggle("active", esPrivado);
+      const peerId = obtenerDestinatarioPrivadoId();
 
-      if (btnFoto1x) {
-        btnFoto1x.classList.toggle("hidden", !esPrivado);
-      }
+      if (pillGroup) pillGroup.classList.toggle("active", !esPrivado);
+      if (pillPrivate) pillPrivate.classList.toggle("active", esPrivado);
 
       if (currentProfile?.rol === "admin") {
-        pillPrivate.textContent = "🔒 Chats privados 1 a 1";
-        peerSelect.classList.toggle("hidden", !esPrivado);
+        if (pillPrivate) pillPrivate.textContent = "🔒 Chats privados 1 a 1";
+        if (peerSelect) peerSelect.classList.toggle("hidden", !esPrivado);
       } else {
-        pillPrivate.textContent = "🔒 Privado con Sofi";
-        peerSelect.classList.add("hidden");
+        if (pillPrivate) pillPrivate.textContent = "🔒 Privado con Sofi";
+        if (peerSelect) peerSelect.classList.add("hidden");
       }
 
       const esAdmin = currentProfile?.rol === "admin";
@@ -1815,13 +1883,13 @@ let unreadPrivateBySender = {};
       selectedPrivatePeerId = peerId || "";
       if (peerId && currentProfile?.rol === "admin") {
         const profPeer = perfilesPorId[String(peerId)];
-        if (profPeer?.bloqueado) {
+        if (esValorBloqueado(profPeer?.bloqueado)) {
           await notificarSofiUsuarioBloqueado(profPeer, "Usuario bloqueado seleccionado en chat privado");
         }
       }
       guardarPantallaActual();
       await Promise.all([sincronizarOrdenesPases(), sincronizarHistorialLlamadas()]);
-      actualizarUIEmision();
+      actualizarModoUI();
       if (typeof renderActivityIndicator === "function") {
         renderActivityIndicator();
       }
@@ -1939,6 +2007,8 @@ let unreadPrivateBySender = {};
       const esPrivado = chatMode === "private";
       const peerId = obtenerDestinatarioPrivadoId();
       const tieneDestinoPrivado = Boolean(peerId);
+      const estadoPeer = esPrivado ? esPeerBloqueadoOChatInhabilitado(peerId) : { bloqueado: false, inhabilitado: false };
+      const peerRestringido = estadoPeer.bloqueado || estadoPeer.inhabilitado;
 
       if (btn5Min) btn5Min.classList.toggle("hidden", esAdmin);
       const btnHist = document.getElementById("btn-historial-llamadas");
@@ -1947,7 +2017,7 @@ let unreadPrivateBySender = {};
       if (btnSofiPagos) btnSofiPagos.classList.toggle("hidden", !esAdmin);
 
       if (btnPaidCall) {
-        const paseActivo = esAdmin && esPrivado && tieneDestinoPrivado ? obtenerPaseConfirmadoDeUsuario(peerId) : null;
+        const paseActivo = esAdmin && esPrivado && tieneDestinoPrivado && !peerRestringido ? obtenerPaseConfirmadoDeUsuario(peerId) : null;
         if (paseActivo && !sofiEnLlamada) {
           btnPaidCall.classList.remove("hidden");
           btnPaidCall.textContent = `📹 Llamar ${paseActivo.plan_label}`;
@@ -1958,7 +2028,7 @@ let unreadPrivateBySender = {};
 
       if (btnVid) {
         const yaLlamado = (esAdmin && tieneDestinoPrivado) ? usuarioYaCompletadoPrevia10s(peerId) : false;
-        if (esAdmin && esPrivado && tieneDestinoPrivado && !yaLlamado) {
+        if (esAdmin && esPrivado && tieneDestinoPrivado && !yaLlamado && !peerRestringido) {
           btnVid.classList.remove("hidden");
           const bloqueado = Boolean(sofiEnLlamada);
           btnVid.disabled = bloqueado;
@@ -1975,7 +2045,6 @@ let unreadPrivateBySender = {};
           btnVid.textContent = "📹 Video 10s";
         }
       }
-
     }
 
     async function cargarMensajes() {
@@ -2085,12 +2154,12 @@ let unreadPrivateBySender = {};
             alert("Selecciona primero un miembro para enviar un mensaje privado.");
             return;
           }
-          const chequeoYo = await verificarEstadoBloqueoUsuario(currentUser.id);
+          const chequeoYo = await verificarEstadoBloqueoUsuario(currentUser.id, currentUser.email || "");
           if (chequeoYo.bloqueado) {
-            await notificarSofiUsuarioBloqueado(chequeoYo.perfil, "Intento de enviar mensaje desde cuenta bloqueada");
-            try { await sb.auth.signOut(); } catch (e) {}
-            mostrarPantallaCuentaBloqueada(
-              "Tu cuenta en EL CHAT DE SOFI ha sido bloqueada de forma permanente por actividad irregular o indebida. No podrás iniciar sesión ni volver a registrarte con este correo, número de teléfono, dispositivo ni desde la misma red WiFi o datos móviles."
+            await expulsarUsuarioBloqueadoDeInmediato(
+              currentUser,
+              chequeoYo.perfil,
+              "Intento de enviar mensaje desde cuenta bloqueada"
             );
             return;
           }
@@ -2152,7 +2221,7 @@ let unreadPrivateBySender = {};
             } else {
               const rawMsg = String(error.message || "").toLowerCase();
               if (rawMsg.includes("suspendida") || rawMsg.includes("row-level security") || rawMsg.includes("rls")) {
-                mostrarPantallaCuentaBloqueada("Tu cuenta ha sido bloqueada y reportada por incumplimiento de las normas del chat.");
+                await expulsarUsuarioBloqueadoDeInmediato(currentUser, currentProfile, "Bloqueo RLS en envío de mensaje");
                 return;
               }
               if (rawMsg.includes("límite") || rawMsg.includes("limite") || registrarIntentoSobreLimite()) {
@@ -2525,6 +2594,13 @@ let unreadPrivateBySender = {};
     async function ejecutarEnvioFotoOptimizado(file, peerId, fileHash = "", esReintento = false) {
       if (!file || !currentUser || !peerId) return;
 
+      const estadoPeerFoto = esPeerBloqueadoOChatInhabilitado(peerId);
+      if (estadoPeerFoto.bloqueado || estadoPeerFoto.inhabilitado) {
+        cerrarModalSubidaFoto();
+        alert("No es posible enviar fotos porque este usuario está bloqueado o el chat está inhabilitado.");
+        return;
+      }
+
       const checkLim = validarLimiteFotoAntesDeEnviar();
       if (!checkLim.ok) {
         cerrarModalSubidaFoto();
@@ -2693,7 +2769,6 @@ let unreadPrivateBySender = {};
         return `<div id="ponce-${m.id}" class="once-btn viewed">${escapeHtml(esperaTexto)}</div>`;
       }
 
-      // Destinatario (incluyendo Sofi / admin viendo fotos enviadas por cualquier usuario como Nathalia)
       if (yaVista && !esAdmin) {
         return `<div id="ponce-${m.id}" class="once-btn viewed">✓ Foto privada 1x abierta</div>`;
       }
@@ -2896,6 +2971,7 @@ let unreadPrivateBySender = {};
           }
         }
 
+        const estaBloqueado = esValorBloqueado(u.bloqueado);
         const row = document.createElement("div");
         row.className = "user-row";
         const esAdmin = u.rol === "admin";
@@ -2905,13 +2981,13 @@ let unreadPrivateBySender = {};
             <div>
               <strong>${escapeHtml(u.nombre)} ${escapeHtml(u.primer_apellido)}</strong> (${u.edad})
               <small>${escapeHtml(u.pais)} ${u.ciudad ? "• " + escapeHtml(u.ciudad) : ""} • ${escapeHtml(u.correo)}</small>
-              ${u.bloqueado ? '<span class="badge-blocked">BLOQUEADO</span>' : ""}
+              ${estaBloqueado ? '<span class="badge-blocked">BLOQUEADO</span>' : ""}
             </div>
           </div>
           ${esAdmin ? "<span>Dueño</span>" : `
-            <button class="icon-btn" style="background:${u.bloqueado ? '#00a884' : '#ef4444'}"
-              onclick="toggleBloqueo('${u.id}', ${!u.bloqueado})">
-              ${u.bloqueado ? "Desbloquear" : "Bloquear"}
+            <button class="icon-btn" style="background:${estaBloqueado ? '#00a884' : '#ef4444'}"
+              onclick="toggleBloqueo('${u.id}', ${!estaBloqueado})">
+              ${estaBloqueado ? "Desbloquear" : "Bloquear"}
             </button>
           `}
         `;
@@ -2931,6 +3007,9 @@ let unreadPrivateBySender = {};
       }
       if (bloquear) {
         chatsInhabilitadosPorSofi.add(idStr);
+        guardarChatsInhabilitadosLocal();
+      } else {
+        chatsInhabilitadosPorSofi.delete(idStr);
         guardarChatsInhabilitadosLocal();
       }
       refrescarOpcionesSelectorMiembros();
@@ -2991,7 +3070,6 @@ let unreadPrivateBySender = {};
         if (!error && Array.isArray(data)) {
           const dbIds = new Set(data.map((d) => String(d.id)));
           const mapa = new Map();
-          // Conserva solo registros locales aún no subidos a BD (por ejemplo en curso del usuario)
           localList.forEach((item) => {
             if (item?.id && !dbIds.has(String(item.id)) && item.estado === "aceptada") {
               mapa.set(String(item.id), item);
@@ -3694,6 +3772,10 @@ let unreadPrivateBySender = {};
 
     async function cerrarSesion() {
       finalizarVideo();
+      if (blockWatchdogInterval) {
+        clearInterval(blockWatchdogInterval);
+        blockWatchdogInterval = null;
+      }
       if (typeof desconectarTiempoReal === "function") {
         await desconectarTiempoReal();
       }
