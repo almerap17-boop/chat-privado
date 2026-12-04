@@ -54,6 +54,55 @@
       padding: 4px 10px;
       margin-top: 6px;
     }
+    .once-seen-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 10px;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.42);
+      color: #6ee7b7;
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+      user-select: none;
+    }
+    .once-seen-pill.pending {
+      background: rgba(148, 163, 184, 0.12);
+      border-color: rgba(148, 163, 184, 0.28);
+      color: #cbd5e1;
+      cursor: default;
+    }
+    .sofi-privacy-shield {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 18px;
+      background: repeating-linear-gradient(
+        -28deg,
+        rgba(255, 255, 255, 0.015) 0px,
+        rgba(255, 255, 255, 0.015) 28px,
+        rgba(0, 0, 0, 0.04) 28px,
+        rgba(0, 0, 0, 0.04) 56px
+      );
+    }
+    .sofi-privacy-watermark {
+      align-self: center;
+      background: rgba(11, 20, 26, 0.72);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      color: #a7f3d0;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      padding: 5px 12px;
+      border-radius: 999px;
+      text-transform: uppercase;
+    }
   </style>
 </head>
 <body>
@@ -283,10 +332,14 @@
     </div>
   </div>
 
-  <!-- VISOR DE FOTO VISTA ÚNICA -->
-  <div id="viewer-overlay" class="hidden" oncontextmenu="return false">
-    <img id="viewer-img" src="" alt="Vista única" draggable="false" oncontextmenu="return false" />
-    <p>Mantén presionado con el dedo o clic para ver. Al soltar se cierra.</p>
+  <!-- VISOR DE FOTO VISTA ÚNICA CON PROTECCIÓN DE IDENTIDAD -->
+  <div id="viewer-overlay" class="hidden" oncontextmenu="return false" ondragstart="return false" style="user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;">
+    <div class="sofi-privacy-shield" aria-hidden="true">
+      <div class="sofi-privacy-watermark">🔒 VISTA ÚNICA PROTEGIDA · PROHIBIDO CAPTURAR O REENVIAR</div>
+      <div id="viewer-shield-tag" class="sofi-privacy-watermark">EL CHAT DE SOFI · IDENTIDAD PROTEGIDA</div>
+    </div>
+    <img id="viewer-img" src="" alt="Vista única" draggable="false" oncontextmenu="return false" ondragstart="return false" style="position:relative;z-index:3;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;" />
+    <p id="viewer-caption" style="position:relative;z-index:4;">Mantén presionado con el dedo o clic para ver. Al soltar se cierra y se destruye.</p>
   </div>
 
   <!-- PANEL ADMINISTRADOR -->
@@ -1545,19 +1598,7 @@ let unreadPrivateBySender = {};
 
       let cuerpo = "";
       if (m.vista_unica && m.foto_path) {
-        if (esMio) {
-          cuerpo = `<div id="ponce-${m.id}" class="once-btn viewed">🔥 Foto privada 1x enviada (no visible para ti)</div>`;
-        } else if (hasViewedPhoto(m.id)) {
-          cuerpo = `<div id="ponce-${m.id}" class="once-btn viewed">✓ Foto privada 1x abierta</div>`;
-        } else {
-          cuerpo = `
-            <div id="ponce-${m.id}" class="once-btn"
-              oncontextmenu="return false"
-              onmousedown="abrirFotoPrivadaUnica(event, ${m.id}, '${m.remitente_id}', '${m.foto_path}')"
-              ontouchstart="abrirFotoPrivadaUnica(event, ${m.id}, '${m.remitente_id}', '${m.foto_path}')">
-              🔥 Mantén presionado para ver foto privada (1x)
-            </div>`;
-        }
+        cuerpo = construirBloqueFotoPrivadaUnica(m, esMio, nombreRemitente);
       } else {
         cuerpo = `<div class="msg-text">${escapeHtml(m.contenido || "")}</div>`;
       }
@@ -2293,12 +2334,144 @@ let unreadPrivateBySender = {};
       await ejecutarEnvioFotoOptimizado(file, peerId, fileHash, false);
     }
 
+    const mensajesPrivadosCache = new Map();
+
+    function estaFotoMarcadaComoVista(m) {
+      if (!m) return false;
+      return Boolean(m.vista_en) || Boolean(m.vista_por_admin) || hasViewedPhoto(m.id);
+    }
+
+    function construirBloqueFotoPrivadaUnica(m, esMio, nombreRemitente = "Usuario") {
+      if (m?.id) {
+        mensajesPrivadosCache.set(Number(m.id), { ...(mensajesPrivadosCache.get(Number(m.id)) || {}), ...m });
+      }
+      const esAdmin = currentProfile?.rol === "admin";
+      const yaVista = estaFotoMarcadaComoVista(m);
+
+      if (esMio) {
+        if (yaVista) {
+          const horaVista = m.vista_en
+            ? new Date(m.vista_en).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+            : "";
+          const etiquetaQuien = esAdmin ? "Vista" : (m.vista_por_admin ? `Foto vista por Sofi${horaVista ? " · " + horaVista : ""}` : `Foto vista${horaVista ? " · " + horaVista : ""}`);
+          return `
+            <div id="ponce-${m.id}" class="once-seen-pill" onclick="mostrarDetalleFotoVista(${m.id})">
+              <span>👁️ ${escapeHtml(etiquetaQuien)}</span>
+            </div>`;
+        }
+        const esperaTexto = esAdmin
+          ? "🔥 Foto privada 1x enviada · Pendiente de que el usuario la abra"
+          : "🔥 Foto privada 1x enviada · Esperando que Sofi la vea";
+        return `<div id="ponce-${m.id}" class="once-btn viewed">${escapeHtml(esperaTexto)}</div>`;
+      }
+
+      // Destinatario (incluyendo Sofi / admin viendo fotos enviadas por cualquier usuario como Nathalia)
+      if (yaVista && !esAdmin) {
+        return `<div id="ponce-${m.id}" class="once-btn viewed">✓ Foto privada 1x abierta</div>`;
+      }
+
+      if (yaVista && esAdmin) {
+        return `<div id="ponce-${m.id}" class="once-btn viewed">👁️ Foto 1x ya vista por Sofi</div>`;
+      }
+
+      const etiquetaAccion = esAdmin
+        ? `🔥 Mantén presionado para ver foto 1x de ${escapeHtml(nombreRemitente)}`
+        : "🔥 Mantén presionado para ver foto privada (1x)";
+
+      return `
+        <div id="ponce-${m.id}" class="once-btn"
+          oncontextmenu="return false"
+          onmousedown="abrirFotoPrivadaUnica(event, ${m.id}, '${escapeHtml(String(m.remitente_id))}', '${escapeHtml(String(m.foto_path))}')"
+          ontouchstart="abrirFotoPrivadaUnica(event, ${m.id}, '${escapeHtml(String(m.remitente_id))}', '${escapeHtml(String(m.foto_path))}')">
+          ${etiquetaAccion}
+        </div>`;
+    }
+
+    function mostrarDetalleFotoVista(msgId) {
+      const m = mensajesPrivadosCache.get(Number(msgId));
+      const quien = currentProfile?.rol === "admin" ? "el destinatario" : "Sofi";
+      const hora = m?.vista_en
+        ? new Date(m.vista_en).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        : "hace un momento";
+      alert(`👁️ Foto vista: ${quien} ya abrió esta foto privada de vista única (${hora}). Por seguridad, no se almacena copia permanente.`);
+    }
+
+    function actualizarEstadoFotoVistaEnUI(updatedMsg) {
+      if (!updatedMsg?.id) return;
+      const prev = mensajesPrivadosCache.get(Number(updatedMsg.id)) || {};
+      const merged = { ...prev, ...updatedMsg };
+      mensajesPrivadosCache.set(Number(updatedMsg.id), merged);
+
+      const esMio = String(merged.remitente_id) === String(currentUser?.id || "");
+      const remitenteKey = String(merged.remitente_id || "");
+      const prof = perfilesPorId?.[remitenteKey];
+      const nombreRem = prof ? (`${prof.nombre || ""} ${prof.primer_apellido || ""}`.trim() || "Usuario") : "Usuario";
+      const targetEl = document.getElementById("ponce-" + merged.id);
+      if (targetEl && merged.vista_unica && merged.foto_path) {
+        const temp = document.createElement("div");
+        temp.innerHTML = construirBloqueFotoPrivadaUnica(merged, esMio, nombreRem);
+        if (temp.firstElementChild) {
+          targetEl.replaceWith(temp.firstElementChild);
+        }
+      }
+    }
+
+    async function marcarFotoVistaEnServidorYRealTime(msgId, esAdminViendo) {
+      if (!msgId) return;
+      const ahoraIso = new Date().toISOString();
+      const cached = mensajesPrivadosCache.get(Number(msgId)) || {};
+      const updatedLocal = {
+        ...cached,
+        id: Number(msgId),
+        vista_en: cached.vista_en || ahoraIso,
+        vista_por_admin: Boolean(cached.vista_por_admin || esAdminViendo)
+      };
+      mensajesPrivadosCache.set(Number(msgId), updatedLocal);
+      actualizarEstadoFotoVistaEnUI(updatedLocal);
+
+      try {
+        const { data, error } = await sb.rpc("marcar_foto_vista_1x", { p_msg_id: Number(msgId) });
+        if (!error && data) {
+          mensajesPrivadosCache.set(Number(msgId), { ...updatedLocal, ...data });
+          actualizarEstadoFotoVistaEnUI({ ...updatedLocal, ...data });
+          if (typeof broadcastNewMessage === "function" && rtChannel) {
+            await rtChannel.send({
+              type: "broadcast",
+              event: "photo_viewed_1x",
+              payload: { ...updatedLocal, ...data }
+            }).catch(() => {});
+          }
+          return;
+        }
+      } catch (e) {}
+
+      try {
+        await sb
+          .from("mensajes_privados")
+          .update({
+            vista_en: ahoraIso,
+            vista_por_admin: Boolean(esAdminViendo)
+          })
+          .eq("id", Number(msgId));
+      } catch (e) {}
+
+      if (typeof broadcastNewMessage === "function" && rtChannel) {
+        await rtChannel.send({
+          type: "broadcast",
+          event: "photo_viewed_1x",
+          payload: updatedLocal
+        }).catch(() => {});
+      }
+    }
+
     async function abrirFotoPrivadaUnica(ev, msgId, remitenteId, fotoPath) {
       if (ev) ev.preventDefault();
       if (activePhotoDestroy) return;
       if (!currentUser || String(remitenteId) === String(currentUser.id)) return;
 
-      const btnActual = document.getElementById("ponce-" + msgId);
+      const esAdmin = currentProfile?.rol === "admin";
+      const cachedMsg = mensajesPrivadosCache.get(Number(msgId)) || {};
+
       const marcarBotonAbierta = () => {
         markPhotoViewed(msgId);
         const b = document.getElementById("ponce-" + msgId);
@@ -2306,11 +2479,11 @@ let unreadPrivateBySender = {};
           b.classList.add("viewed");
           b.onmousedown = null;
           b.ontouchstart = null;
-          b.textContent = "✓ Foto privada 1x abierta";
+          b.textContent = esAdmin ? "👁️ Foto 1x ya vista por Sofi" : "✓ Foto privada 1x abierta";
         }
       };
 
-      if (hasViewedPhoto(msgId)) {
+      if (!esAdmin && (hasViewedPhoto(msgId) || cachedMsg.vista_en)) {
         marcarBotonAbierta();
         return;
       }
@@ -2335,8 +2508,22 @@ let unreadPrivateBySender = {};
 
       const overlay = document.getElementById("viewer-overlay");
       const img = document.getElementById("viewer-img");
+      const shieldTag = document.getElementById("viewer-shield-tag");
+      const caption = document.getElementById("viewer-caption");
+      if (shieldTag) {
+        shieldTag.textContent = esAdmin
+          ? "SOFI · VISOR SEGURO 1X (SIN DESCARGA NI RASTRO)"
+          : "EL CHAT DE SOFI · IDENTIDAD PROTEGIDA";
+      }
+      if (caption) {
+        caption.textContent = esAdmin
+          ? "Mantén presionado para ver esta foto 1x. Al soltar se cierra y se elimina del almacenamiento."
+          : "Mantén presionado con el dedo o clic para ver. Al soltar se cierra.";
+      }
       img.src = data.signedUrl;
       overlay.classList.remove("hidden");
+
+      await marcarFotoVistaEnServidorYRealTime(msgId, esAdmin);
 
       const cerrarVista = async () => {
         if (!activePhotoDestroy) return;
