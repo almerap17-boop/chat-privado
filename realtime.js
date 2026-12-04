@@ -402,6 +402,18 @@ async function suscribirTiempoReal() {
   rtChannel = ch;
 
   rtChannel
+    .on("broadcast", { event: "peer_chat_disabled" }, async ({ payload }) => {
+      if (!payload || typeof currentUser === "undefined" || !currentUser?.id) return;
+      if (String(payload.peer_id) === String(currentUser.id) && payload.disabled) {
+        const motivo = payload.motivo || "Tu cuenta ha sido bloqueada e inhabilitada por Sofi por infringir e irrespetar las normas y políticas del chat.";
+        if (typeof expulsarUsuarioBloqueadoDeInmediato === "function") {
+          await expulsarUsuarioBloqueadoDeInmediato(currentUser, currentProfile, motivo);
+        } else {
+          alert("⛔ " + motivo);
+          if (typeof cerrarSesion === "function") await cerrarSesion();
+        }
+      }
+    })
     .on("broadcast", { event: "blocked_user_attempt" }, (payload) => {
           const p = payload?.payload || {};
           if (typeof currentProfile !== "undefined" && currentProfile?.rol === "admin") {
@@ -586,9 +598,13 @@ async function suscribirTiempoReal() {
       async (payload) => {
         const updated = payload?.new;
         if (!updated?.id || !currentUser) return;
-        if (updated.id === currentUser.id && updated.bloqueado) {
-          alert("Tu cuenta ha sido suspendida por el administrador.");
-          if (typeof cerrarSesion === "function") await cerrarSesion();
+        if (String(updated.id) === String(currentUser.id) && (updated.bloqueado === true || String(updated.bloqueado) === "true")) {
+          if (typeof expulsarUsuarioBloqueadoDeInmediato === "function") {
+            await expulsarUsuarioBloqueadoDeInmediato(currentUser, updated, "Cuenta bloqueada por el administrador");
+          } else {
+            alert("⛔ Tu cuenta ha sido bloqueada de forma permanente por el administrador.");
+            if (typeof cerrarSesion === "function") await cerrarSesion();
+          }
         }
       }
     )
