@@ -1170,8 +1170,24 @@ let unreadPrivateBySender = {};
 
       if (mode === "login") {
         registroEnCurso = false;
-        const { error } = await sb.auth.signInWithPassword({ email, password });
-        if (error) errEl.textContent = "Error al entrar: " + error.message;
+        const { data: loginData, error } = await sb.auth.signInWithPassword({ email, password });
+        if (error) {
+          errEl.textContent = "Error al entrar: " + error.message;
+          return;
+        }
+        if (loginData?.user) {
+          const { data: profCheck } = await sb
+            .from("perfiles")
+            .select("bloqueado")
+            .eq("id", loginData.user.id)
+            .single();
+          if (profCheck?.bloqueado) {
+            await sb.auth.signOut();
+            mostrarPantallaCuentaBloqueada(
+              "Tu cuenta en EL CHAT DE SOFI ha sido bloqueada de forma permanente por actividad irregular o indebida. No podrás iniciar sesión ni volver a registrarte con este correo, número de teléfono, dispositivo ni desde la misma red WiFi o datos móviles."
+            );
+          }
+        }
       } else {
         const nombre = document.getElementById("reg-nombre").value.trim();
         const primer_apellido = document.getElementById("reg-apellido").value.trim();
@@ -1333,7 +1349,10 @@ let unreadPrivateBySender = {};
 
         if (perfil.bloqueado) {
           sessionStorage.removeItem(perfilCacheKey);
-          mostrarPantallaCuentaBloqueada("Tu cuenta se encuentra suspendida y reportada por incumplir las normas de seguridad.");
+          try { await sb.auth.signOut(); } catch (e) {}
+          mostrarPantallaCuentaBloqueada(
+            "Tu cuenta en EL CHAT DE SOFI ha sido bloqueada de forma permanente por actividad irregular o indebida. No podrás iniciar sesión ni volver a registrarte con este correo, número de teléfono, dispositivo ni desde la misma red WiFi o datos móviles."
+          );
           return;
         }
 
@@ -2039,7 +2058,7 @@ let unreadPrivateBySender = {};
       }
       if (codeEl) {
         const sufijo = String(Date.now()).slice(-6);
-        codeEl.textContent = `INC-SEG-${sufijo}`;
+        codeEl.textContent = `SOFI-PERM-${sufijo}`;
       }
       document.getElementById("app-screen")?.classList.add("hidden");
       document.getElementById("auth-screen")?.classList.add("hidden");
@@ -3414,30 +3433,40 @@ let unreadPrivateBySender = {};
     }
   </script>
 
-  <!-- PANTALLA DE BLOQUEO Y REPORTE POR INCUMPLIMIENTO / ABUSO -->
-  <div id="account-blocked-screen" class="hidden" style="position:fixed;inset:0;z-index:99999;background:radial-gradient(circle at top,#2a0b12 0%,#0b0f14 62%,#06080b 100%);color:#f8fafc;display:flex;align-items:center;justify-content:center;padding:20px;font-family:system-ui,-apple-system,sans-serif;">
-    <div style="max-width:480px;width:100%;background:rgba(15,23,32,0.96);border:1px solid rgba(239,68,68,0.45);border-radius:20px;padding:28px 24px;box-shadow:0 24px 60px rgba(0,0,0,0.75);text-align:center;">
-      <div style="width:68px;height:68px;margin:0 auto 14px;border-radius:50%;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.5);display:flex;align-items:center;justify-content:center;font-size:32px;">
-        🚫
+  <!-- PANTALLA DE BLOQUEO PERMANENTE POR SEGURIDAD - EL CHAT DE SOFI -->
+  <div id="account-blocked-screen" class="hidden" style="position:fixed;inset:0;z-index:99999;background:radial-gradient(circle at 50% 0%,#3b0d19 0%,#120b14 52%,#07090d 100%);color:#f8fafc;display:none;align-items:center;justify-content:center;padding:18px;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;overflow-y:auto;">
+    <div style="max-width:500px;width:100%;background:linear-gradient(180deg,rgba(24,18,28,0.98) 0%,rgba(12,15,22,0.98) 100%);border:1.5px solid rgba(244,63,94,0.55);border-radius:24px;padding:28px 22px;box-shadow:0 28px 75px rgba(0,0,0,0.85),0 0 40px rgba(225,29,72,0.18);text-align:center;">
+      <div style="width:74px;height:74px;margin:0 auto 14px;border-radius:22px;background:linear-gradient(135deg,rgba(244,63,94,0.22),rgba(190,18,60,0.1));border:1px solid rgba(251,113,133,0.55);display:flex;align-items:center;justify-content:center;font-size:34px;box-shadow:0 10px 25px rgba(225,29,72,0.25);">
+        🛡️
       </div>
-      <div style="display:inline-block;padding:4px 12px;border-radius:999px;background:rgba(239,68,68,0.18);border:1px solid rgba(239,68,68,0.4);color:#fca5a5;font-size:0.75rem;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:10px;">
-        Cuenta Suspendida y Reportada
+      <div style="display:inline-flex;align-items:center;gap:6px;padding:5px 14px;border-radius:999px;background:rgba(225,29,72,0.2);border:1px solid rgba(251,113,133,0.45);color:#fda4af;font-size:0.74rem;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;margin-bottom:12px;">
+        🔒 Cuenta Bloqueada de Forma Permanente
       </div>
-      <h2 style="margin:0 0 10px;font-size:1.38rem;font-weight:800;color:#ffffff;line-height:1.25;">
-        Acceso bloqueado por actividad irregular
+      <h2 style="margin:0 0 10px;font-size:1.42rem;font-weight:800;color:#ffffff;line-height:1.25;">
+        Acceso Denegado en EL CHAT DE SOFI
       </h2>
-      <p id="blocked-screen-reason" style="margin:0 0 16px;font-size:0.92rem;color:#cbd5e1;line-height:1.55;">
-        Nuestro sistema de seguridad detectó un patrón de envío masivo, automatizado o contrario a las normas de uso de <strong>EL CHAT DE SOFI</strong>.
+      <p id="blocked-screen-reason" style="margin:0 0 18px;font-size:0.92rem;color:#e2e8f0;line-height:1.58;">
+        Tu cuenta en <strong>EL CHAT DE SOFI</strong> ha sido bloqueada de forma permanente tras detectar acciones indebidas o irregulares. Por política estricta de seguridad, no podrás iniciar sesión ni volver a registrarte con este correo, teléfono, dispositivo ni desde tu misma red WiFi o datos móviles.
       </p>
-      <div style="background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.28);border-radius:12px;padding:12px 14px;text-align:left;font-size:0.81rem;color:#e2e8f0;line-height:1.5;margin-bottom:18px;">
-        <div><strong>Estado de cuenta:</strong> Bloqueada permanentemente</div>
-        <div><strong>Registro de incidente:</strong> <span id="blocked-incident-code">INC-SEG-0000</span></div>
-        <div style="margin-top:6px;color:#fda4af;">
-          El intento de saturación, spam o uso indebido ha quedado registrado junto con los metadatos de sesión asociados a tu perfil.
+
+      <div style="background:rgba(15,23,42,0.75);border:1px solid rgba(148,163,184,0.22);border-radius:16px;padding:14px 16px;text-align:left;margin-bottom:18px;">
+        <div style="font-size:0.8rem;font-weight:800;color:#fb7185;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:10px;">
+          Restricciones Permanentes Aplicadas
+        </div>
+        <div style="display:grid;gap:8px;font-size:0.84rem;color:#f1f5f9;line-height:1.45;">
+          <div>⛔ <strong>Correo electrónico:</strong> Bloqueado para acceso y nuevos registros.</div>
+          <div>⛔ <strong>Teléfono y verificación:</strong> No habilitados para nuevas cuentas.</div>
+          <div>⛔ <strong>Dispositivo actual:</strong> Restringido por política de seguridad del chat.</div>
+          <div>⛔ <strong>Misma red WiFi o datos móviles:</strong> Conexión bajo restricción de seguridad.</div>
+        </div>
+        <div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(148,163,184,0.18);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:0.78rem;color:#94a3b8;">
+          <span>Folio de seguridad: <strong id="blocked-incident-code" style="color:#fda4af;">SOFI-PERM-0000</strong></span>
+          <span>Estado: <strong style="color:#fb7185;">Permanente</strong></span>
         </div>
       </div>
-      <button onclick="cerrarPantallaBloqueoYSalir()" style="width:100%;padding:12px 16px;border:none;border-radius:12px;background:#ef4444;color:#ffffff;font-weight:700;font-size:0.94rem;cursor:pointer;">
-        Entendido · Salir
+
+      <button onclick="cerrarPantallaBloqueoYSalir()" style="width:100%;padding:13px 16px;border:none;border-radius:14px;background:linear-gradient(135deg,#e11d48,#be123c);color:#ffffff;font-weight:800;font-size:0.95rem;cursor:pointer;box-shadow:0 12px 24px rgba(225,29,72,0.32);">
+        Entendido · Salir de EL CHAT DE SOFI
       </button>
     </div>
   </div>
