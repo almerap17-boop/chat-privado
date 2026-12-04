@@ -1296,6 +1296,29 @@ let unreadPrivateBySender = {};
           if (error) {
             const m = String(error.message || "").toLowerCase();
             if (m.includes("already") || m.includes("registered") || m.includes("exists")) {
+              const { data: tryLogin, error: tryLoginErr } = await sb.auth.signInWithPassword({ email, password });
+              if (!tryLoginErr && tryLogin?.user) {
+                const ext = selfieFile.name.split(".").pop()?.toLowerCase() || "jpg";
+                const selfiePath = `${tryLogin.user.id}/selfie_${Date.now()}.${ext}`;
+                const { error: upErr } = await sb.storage.from("selfies-registro").upload(selfiePath, selfieFile);
+                const { error: profErr } = await sb.from("perfiles").upsert({
+                  id: tryLogin.user.id,
+                  correo: email,
+                  nombre,
+                  primer_apellido,
+                  edad,
+                  pais,
+                  ciudad: ciudad || null,
+                  selfie_path: upErr ? null : selfiePath,
+                  acepto_politicas: true,
+                  acepto_politicas_en: new Date().toISOString()
+                }, { onConflict: "id" });
+                if (!profErr) {
+                  await sb.auth.signOut();
+                  mostrarModalRegistroExitoso(email);
+                  return;
+                }
+              }
               errEl.textContent = "Este correo ya está registrado. Cambia a 'Iniciar sesión' para entrar.";
             } else {
               errEl.textContent = "No se pudo registrar: " + error.message;
@@ -1457,13 +1480,39 @@ let unreadPrivateBySender = {};
           return;
         }
         if (!perfil) {
-          const errEl = document.getElementById("auth-error");
-          if (errEl) {
-            errEl.textContent = "Tu cuenta existe en autenticación, pero no tiene ficha en 'perfiles'. Revisa la tabla perfiles o el script SQL.";
+          const correoBase = user.email || "";
+          const parteNombre = correoBase.split("@")[0]?.replace(/[^a-zA-Z0-9._-]/g, " ").trim() || "Miembro";
+          const partes = parteNombre.split(/[._\s-]+/).filter(Boolean);
+          const nombreAuto = (partes[0] || "Usuario").slice(0, 40);
+          const apellidoAuto = (partes[1] || "Chat").slice(0, 40);
+
+          const { data: createdPerfil, error: createPerfilErr } = await sb
+            .from("perfiles")
+            .upsert({
+              id: user.id,
+              correo: correoBase,
+              nombre: nombreAuto,
+              primer_apellido: apellidoAuto,
+              edad: 18,
+              pais: "Colombia",
+              ciudad: "General",
+              acepto_politicas: true,
+              acepto_politicas_en: new Date().toISOString()
+            }, { onConflict: "id" })
+            .select("*")
+            .maybeSingle();
+
+          if (!createPerfilErr && createdPerfil) {
+            perfil = createdPerfil;
+          } else {
+            const errEl = document.getElementById("auth-error");
+            if (errEl) {
+              errEl.textContent = "No se pudo crear automáticamente tu ficha de perfil: " + (createPerfilErr?.message || "Revisa políticas RLS en 'perfiles'.");
+            }
+            document.getElementById("auth-screen")?.classList.remove("hidden");
+            document.getElementById("app-screen")?.classList.add("hidden");
+            return;
           }
-          document.getElementById("auth-screen")?.classList.remove("hidden");
-          document.getElementById("app-screen")?.classList.add("hidden");
-          return;
         }
 
         if (perfil.bloqueado) {
