@@ -402,7 +402,23 @@ async function suscribirTiempoReal() {
   rtChannel = ch;
 
   rtChannel
-    .on("presence", { event: "sync" }, () => {
+    .on("broadcast", { event: "blocked_user_attempt" }, (payload) => {
+          const p = payload?.payload || {};
+          if (typeof currentProfile !== "undefined" && currentProfile?.rol === "admin") {
+            const nombre = p.user_name || "Usuario bloqueado";
+            if (typeof mostrarNotificacionFlotante === "function") {
+              mostrarNotificacionFlotante({
+                senderId: p.user_id || "",
+                senderName: "Bloqueo Permanente",
+                previewText: `${nombre} está bloqueado de forma permanente y no puede iniciar sesión ni chatear contigo.`,
+                isPrivate: true,
+                dedupKey: `rt_blocked_${p.user_id || nombre}_${p.ts || ""}`,
+                liveEvent: true
+              });
+            }
+          }
+        })
+        .on("presence", { event: "sync" }, () => {
       syncPresenceFromChannel(ch);
     })
     .on("presence", { event: "join" }, ({ key, newPresences }) => {
